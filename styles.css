@@ -1,0 +1,30 @@
+/* Import dialog */
+.sheetwise-import .sheetwise-stats { color: var(--text-muted); margin: var(--size-4-2) 0 0; }
+.sheetwise-import .sheetwise-warnings { margin: 0 0 var(--size-4-3); padding-left: 1.2em; font-size: var(--font-ui-small); }
+.sheetwise-preview details { margin: var(--size-4-2) 0; }
+.sheetwise-preview summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
+.sheetwise-preview pre { max-height: 260px; overflow: auto; white-space: pre; font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: var(--radius-s); padding: var(--size-4-2); user-select: text; }
+.sheetwise-rows-options .setting-item { padding-left: var(--size-4-3); border-left: 2px solid var(--background-modifier-border); }
+.sheetwise-file-input { display: none; }
+.sheetwise-settings .setting-item-description { line-height: 1.45; }
+.sheetwise-pro-box:empty { display: none; }
+.sheetwise-pro-box { border-left: 3px solid var(--interactive-accent); padding: var(--size-4-1) var(--size-4-3); margin: var(--size-4-2) 0; background: var(--background-secondary); border-radius: var(--radius-s); }
+.sheetwise-pro-box p { margin: var(--size-4-1) 0; }
+.sheetwise-pro-box .setting-item { border-top: none; padding: var(--size-4-1) 0; }
+
+/* Purchase consent block (same layout and contrast fixes as Passagewise) */
+.iw-consent-block { display: flex; flex-direction: column; align-items: flex-start; margin-top: var(--size-4-2); }
+.iw-consent { display: flex; align-items: flex-start; gap: var(--size-4-2); min-height: 44px; padding: 12px 0; box-sizing: border-box; cursor: pointer; }
+.iw-consent input[type="checkbox"] { margin: 0.2em 0 0; flex: none; }
+.iw-consent-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.iw-consent-link { color: var(--text-accent); text-decoration: underline; }
+.theme-light .iw-consent-link { color: color-mix(in srgb, var(--text-accent) 65%, var(--text-normal)); }
+.iw-buy-button { margin-top: 8px; }
+.iw-buy-button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.iw-consent-hint { margin-top: 6px; color: var(--text-muted); font-size: var(--font-ui-small); }
+.iw-consent-hint.iw-consent-hint-error { color: var(--text-error); }
+.theme-light .iw-consent-hint.iw-consent-hint-error { color: color-mix(in srgb, var(--text-error) 80%, var(--text-normal)); }
+.theme-dark .iw-consent-hint.iw-consent-hint-error { color: color-mix(in srgb, var(--text-error) 85%, var(--text-normal)); }
+.iw-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.iw-consent input[type="checkbox"]:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+

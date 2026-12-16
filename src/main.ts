@@ -1,0 +1,628 @@
+import {
+	App, ButtonComponent, Editor, FuzzyMatch, FuzzySuggestModal, MarkdownView, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting,
+	SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, TFolder, normalizePath, requestUrl, requireApiVersion,
+} from 'obsidian';
+import { Cell, readCsv, readHtmlTable, readXlsx, trimBlank, Workbook } from './sheet';
+import { SheetOpenError } from './zip';
+import { XmlParser } from './xml';
+import { findTables, frontmatter, notesToRows, planRowNotes, PropValue, RowPlan, toMarkdownTable, uniqueHeaders } from './markdown';
+import { OutSheet, writeCsv, writeXlsx } from './xlsxWrite';
+import { LicenseManager, DEFAULT_LICENSE_CONFIG } from './license/licenseManager';
+import { EMPTY_LICENSE, HttpPost, LicenseCache } from './license/types';
+import { makePolarPost } from './license/polarHttp';
+import { KeyStore, selectKeyStore } from './license/keyStore';
+import { BuyGate } from './license/buyGate';
+import { CHECKOUT_READY, CHECKOUT_URL } from './license/checkout';
+import { ConsentState, openCheckoutIfConsented, PRICE_LABEL } from './license/consent';
+import { buildConsentBlock } from './license/consentUi';
+import { obsidianHttpGetJson } from './license/obsidianHttp';
+import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+
+interface Settings {
+	folder: string;
+	headerRow: boolean;
+	fillMerged: boolean;
+	alignNumbers: boolean;
+	convertPaste: boolean;
+	exportFormat: 'xlsx' | 'csv';
+	openAfter: boolean;
+	license: LicenseCache;
+}
+
+const DEFAULTS: Settings = {
+	folder: 'Spreadsheets',
+	headerRow: true,
+	fillMerged: true,
+	alignNumbers: true,
+	convertPaste: true,
+	exportFormat: 'xlsx',
+	openAfter: true,
+	license: { ...EMPTY_LICENSE },
+};
+
+/** Other Smallbench Labs plugins, shown as plain links in settings (static, no network). */
+const MORE_PLUGINS = [
+	{ id: 'importwise', name: 'Importwise', desc: 'Import Word .docx files as clean Markdown notes.' },
+	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
+	{ id: 'binderwise', name: 'Binderwise', desc: 'Import Scrivener projects as folders and notes in binder order.' },
+	{ id: 'passagewise', name: 'Passagewise', desc: 'Import ebook highlights into one note per book, without duplicates.' },
+	{ id: 'streakwise', name: 'Streakwise', desc: 'A habit heatmap and streak tracker for your daily notes.' },
+];
+
+export const PRO_SUMMARY = 'one note per row with typed properties and a ready-made Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, and Excel export of all tables in a note or of a whole folder of notes';
+
+const httpPost: HttpPost = makePolarPost(async (req) => {
+	const res = await requestUrl(req);
+	let json: unknown = null;
+	try { json = res.json; } catch { json = null; }
+	return { status: res.status, json };
+});
+
+const browserXml: XmlParser = {
+	parse: (s) => {
+		const doc = new DOMParser().parseFromString(s, 'application/xml');
+		if (doc.getElementsByTagName('parsererror').length) throw new SheetOpenError('Part of this workbook is damaged and could not be read.');
+		return doc;
+	},
+};
+
+const SHEET_EXT = ['xlsx', 'xlsm', 'csv', 'tsv'];
+const toBuffer = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
+const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
+
+/** Reads a workbook from bytes; CSV/TSV by extension. */
+export function readWorkbook(name: string, bytes: Uint8Array, xml: XmlParser, fillMerged: boolean): Workbook {
+	const ext = (name.split('.').pop() ?? '').toLowerCase();
+	if (ext === 'csv' || ext === 'tsv' || ext === 'txt') return readCsv(new TextDecoder('utf-8').decode(bytes), baseName(name), ext === 'tsv' ? '\t' : undefined);
+	if (ext === 'xls') throw new SheetOpenError('Old .xls files are not supported. Open it in Excel, Numbers or LibreOffice, save it as .xlsx, and import that file.');
+	if (ext === 'numbers' || ext === 'ods') throw new SheetOpenError('Export this file as .xlsx or .csv first (File → Export in Numbers, File → Save As in LibreOffice).');
+	return readXlsx(bytes, xml, { fillMerged });
+}
+
+type Mode = 'note' | 'cursor' | 'rows';
+export interface ImportChoice { sheet: number | 'all'; mode: Mode; headerRow: boolean; titleColumn: number; keyColumn: number; folder: string; }
+
+type PickItem = { kind: 'vault'; file: TFile } | { kind: 'device' };
+class SheetPickerModal extends FuzzySuggestModal<PickItem> {
+	constructor(app: App, private files: TFile[], private choose: (i: PickItem) => void) {
+		super(app);
+		this.setPlaceholder('Choose a spreadsheet in your vault, or a file on this device');
+	}
+	getItems(): PickItem[] { return [{ kind: 'device' }, ...this.files.map((file) => ({ kind: 'vault' as const, file }))]; }
+	getItemText(i: PickItem): string { return i.kind === 'device' ? 'Choose a file on this device… (.xlsx, .csv)' : i.file.path; }
+	onChooseItem(i: PickItem): void { this.choose(i); }
+	renderSuggestion(m: FuzzyMatch<PickItem>, el: HTMLElement): void { el.setText(this.getItemText(m.item)); }
+}
+
+class ImportModal extends Modal {
+	private working = false;
+	private choice: ImportChoice;
+	private previewEl!: HTMLElement;
+	private proEl!: HTMLElement;
+	private drawRowOptions: () => void = () => {};
+	constructor(private plugin: SheetwisePlugin, private name: string, private wb: Workbook, private editor: Editor | null) {
+		super(plugin.app);
+		const s = plugin.settings;
+		this.choice = { sheet: 0, mode: editor ? 'cursor' : 'note', headerRow: s.headerRow, titleColumn: 0, keyColumn: -1, folder: (s.folder ? s.folder + '/' : '') + baseName(name) };
+	}
+
+	private rows(): Cell[][] { return trimBlank(this.wb.sheets[this.choice.sheet === 'all' ? 0 : this.choice.sheet].rows); }
+	private headers(): string[] { return uniqueHeaders((this.rows()[0] ?? []).map((c) => c.text)); }
+
+	onOpen(): void {
+		const { contentEl } = this;
+		this.setTitle('Import “' + this.name + '”');
+		contentEl.addClass('sheetwise-import');
+		const c = this.choice;
+		if (this.wb.sheets.length > 1) {
+			new Setting(contentEl).setName('Sheet').setDesc(this.wb.sheets.length + ' sheets in this workbook.').addDropdown((d) => {
+				this.wb.sheets.forEach((sh, i) => d.addOption(String(i), sh.name + ' (' + Math.max(0, trimBlank(sh.rows).length - 1) + ' rows)'));
+				d.addOption('all', 'All sheets, one note each (Pro)');
+				d.setValue(String(c.sheet)).onChange((v) => { c.sheet = v === 'all' ? 'all' : parseInt(v, 10); this.redraw(); });
+			});
+		}
+		new Setting(contentEl).setName('Import as').addDropdown((d) => {
+			if (this.editor) d.addOption('cursor', 'A table at the cursor');
+			d.addOption('note', 'A table in a new note');
+			d.addOption('rows', 'One note per row, with a Base (Pro)');
+			d.setValue(c.mode).onChange((v) => { c.mode = v as Mode; this.redraw(); });
+		});
+		new Setting(contentEl).setName('First row is the header').addToggle((t) => t.setValue(c.headerRow).onChange((v) => { c.headerRow = v; this.redraw(); }));
+		const rowsBox = contentEl.createDiv({ cls: 'sheetwise-rows-options' });
+		this.proEl = contentEl.createDiv({ cls: 'sheetwise-pro-box' });
+		this.previewEl = contentEl.createDiv({ cls: 'sheetwise-preview' });
+		const drawRowOptions = () => {
+			rowsBox.empty();
+			if (c.mode !== 'rows') return;
+			const heads = this.headers();
+			new Setting(rowsBox).setName('Note name from column').addDropdown((d) => {
+				heads.forEach((h, i) => d.addOption(String(i), h));
+				d.setValue(String(c.titleColumn)).onChange((v) => { c.titleColumn = parseInt(v, 10); this.redraw(); });
+			});
+			new Setting(rowsBox).setName('Match existing notes by').setDesc('On a second import, notes are found by this value and only their properties are updated. Your writing below the properties is never changed.')
+				.addDropdown((d) => {
+					d.addOption('-1', 'Note name');
+					heads.forEach((h, i) => d.addOption(String(i), 'Column “' + h + '”'));
+					d.setValue(String(c.keyColumn)).onChange((v) => { c.keyColumn = parseInt(v, 10); });
+				});
+			new Setting(rowsBox).setName('Folder').addText((t) => t.setValue(c.folder).onChange((v) => { c.folder = v.trim(); }));
+		};
+		this.drawRowOptions = drawRowOptions;
+		if (this.wb.warnings.length) {
+			const ul = contentEl.createEl('ul', { cls: 'sheetwise-warnings' });
+			for (const w of this.wb.warnings) ul.createEl('li', { text: w });
+		}
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b: ButtonComponent) => b.setButtonText('Import').setCta().onClick(async () => {
+				if (this.working) return;
+				const needsPro = c.sheet === 'all' || c.mode === 'rows';
+				if (needsPro && !this.plugin.isPro()) { this.close(); this.plugin.openProSettings(); return; }
+				this.working = true;
+				b.setDisabled(true);
+				try {
+					await this.plugin.runImport(this.name, this.wb, c, this.editor);
+					this.close();
+				} catch (e) {
+					console.error('Sheetwise: import failed', e);
+					new Notice('Could not import “' + this.name + '”: ' + ((e as Error).message || String(e)), 10000);
+					this.working = false;
+					b.setDisabled(false);
+				}
+			}));
+		this.redraw();
+	}
+
+	private redraw(): void {
+		const c = this.choice;
+		this.drawRowOptions();
+		this.proEl.empty();
+		const needsPro = c.sheet === 'all' || c.mode === 'rows';
+		if (needsPro && !this.plugin.isPro()) {
+			this.proEl.createEl('p', { text: (c.mode === 'rows' ? 'One note per row with typed properties and a Base' : 'Importing every sheet at once') + ' is part of Sheetwise Pro (' + PRICE_LABEL + ' once). A single sheet as a Markdown table is free.' });
+			new Setting(this.proEl).addButton((b) => b.setButtonText('See Sheetwise Pro').onClick(() => { this.close(); this.plugin.openProSettings(); }));
+		}
+		this.previewEl.empty();
+		const rows = this.rows();
+		const body = Math.max(0, rows.length - (c.headerRow ? 1 : 0));
+		const cols = Math.max(0, ...rows.map((r) => r.length));
+		this.previewEl.createEl('p', { cls: 'sheetwise-stats', text: body + ' rows × ' + cols + ' columns' + (c.sheet === 'all' ? ' in the first sheet, ' + this.wb.sheets.length + ' sheets in total' : '') + '.' });
+		const pre = this.previewEl.createEl('details');
+		pre.createEl('summary', { text: c.mode === 'rows' ? 'Preview the first note' : 'Preview the Markdown' });
+		let text: string;
+		if (c.mode === 'rows' && c.headerRow) {
+			const plan = planRowNotes(rows.slice(0, 2), { folder: c.folder, titleColumn: c.titleColumn, keyColumn: c.keyColumn, sourceName: baseName(this.name) });
+			const n = plan.notes[0];
+			text = n ? n.path + '\n\n' + frontmatter(n.props) : 'The first data row has no value in the name column.';
+		} else text = toMarkdownTable(rows.slice(0, 8), { headerRow: c.headerRow, alignNumbers: this.plugin.settings.alignNumbers }) + (rows.length > 8 ? '\n…' : '');
+		pre.createEl('pre', { text });
+	}
+
+	onClose(): void { this.contentEl.empty(); }
+}
+
+export interface RowsResult { created: number; updated: number; unchanged: number; skipped: number; base: string | null; }
+
+export default class SheetwisePlugin extends Plugin {
+	settings!: Settings;
+	license!: LicenseManager;
+	keyStore!: KeyStore;
+	deviceCode = '';
+	deviceLabel = '';
+
+	async onload() {
+		await this.loadSettings();
+		this.deviceCode = getDeviceCode(appLocalStore(this.app));
+		this.deviceLabel = buildDeviceLabel(Platform, this.deviceCode);
+		this.license = new LicenseManager(this.settings.license, DEFAULT_LICENSE_CONFIG, httpPost, () => Date.now(), async (cache) => {
+			this.keyStore.save(cache.key);
+			this.settings.license = cache;
+			await this.saveSettings();
+		}, () => performance.now(), (ms) => new Promise((r) => window.setTimeout(r, ms)));
+		this.license.setDeviceLabel(this.deviceLabel);
+
+		this.addRibbonIcon('sheet', 'Import a spreadsheet', () => this.openPicker());
+		this.addCommand({ id: 'import-spreadsheet', name: 'Import a spreadsheet (.xlsx, .csv)', callback: () => this.openPicker() });
+		this.addCommand({ id: 'paste-as-table', name: 'Paste spreadsheet cells as a table', editorCallback: (editor) => { void this.pasteFromClipboard(editor); } });
+		this.addCommand({ id: 'export-table', name: 'Export the table at the cursor to a spreadsheet',
+			editorCheckCallback: (checking, editor, view) => {
+				if (!(view instanceof MarkdownView) || !view.file) return false;
+				if (!checking) void this.exportTableAtCursor(editor, view.file);
+				return true;
+			} });
+		this.addCommand({ id: 'export-all-tables', name: 'Export all tables in this note to one workbook (Pro)',
+			checkCallback: (checking) => {
+				const f = this.app.workspace.getActiveFile();
+				if (!f || f.extension !== 'md') return false;
+				if (!checking) void this.exportAllTables(f);
+				return true;
+			} });
+		this.addCommand({ id: 'export-folder', name: 'Export the current folder\'s notes and properties to a spreadsheet (Pro)',
+			checkCallback: (checking) => {
+				const f = this.app.workspace.getActiveFile();
+				if (!f || !f.parent) return false;
+				if (!checking) void this.exportFolder(f.parent);
+				return true;
+			} });
+		this.addCommand({ id: 'open-pro-settings', name: 'Upgrade to Pro or enter license key', callback: () => this.openProSettings() });
+		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
+			if (file instanceof TFile && SHEET_EXT.includes(file.extension.toLowerCase())) {
+				menu.addItem((item) => item.setTitle('Import with Sheetwise').setIcon('sheet').onClick(() => void this.importVaultFile(file)));
+			}
+			if (file instanceof TFolder) {
+				menu.addItem((item) => item.setTitle('Export notes and properties to a spreadsheet').setIcon('sheet').onClick(() => void this.exportFolder(file)));
+			}
+		}));
+		this.registerEvent(this.app.workspace.on('editor-paste', (evt: ClipboardEvent, editor: Editor) => this.onPaste(evt, editor)));
+		this.addSettingTab(new SheetwiseSettingTab(this.app, this));
+		if (this.settings.license.key) this.app.workspace.onLayoutReady(() => { void this.license.onLoad(); });
+	}
+
+	isPro(): boolean { return this.license.isPro(); }
+
+	openProSettings() {
+		const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+		if (setting) { setting.open(); setting.openTabById(this.manifest.id); }
+		else new Notice('Open Settings → Sheetwise to get Pro or enter a license key.');
+	}
+
+	private activeEditor(): Editor | null {
+		return this.app.workspace.getActiveViewOfType(MarkdownView)?.editor ?? null;
+	}
+
+	openPicker() {
+		const files = this.app.vault.getFiles().filter((f) => SHEET_EXT.includes(f.extension.toLowerCase())).sort((a, b) => b.stat.mtime - a.stat.mtime);
+		const editor = this.activeEditor();
+		new SheetPickerModal(this.app, files, (item) => {
+			if (item.kind === 'vault') void this.importVaultFile(item.file, editor);
+			else this.pickDevice(editor);
+		}).open();
+	}
+
+	pickDevice(editor: Editor | null) {
+		activeDocument.querySelectorAll('input.sheetwise-file-input').forEach((el) => el.remove());
+		const input = activeDocument.body.createEl('input', { type: 'file', attr: { accept: '.xlsx,.xlsm,.csv,.tsv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' }, cls: 'sheetwise-file-input' });
+		const cleanup = () => input.remove();
+		input.addEventListener('change', () => {
+			const f = input.files?.[0];
+			cleanup();
+			if (!f) return;
+			void f.arrayBuffer().then((buf) => this.openWorkbook(f.name, new Uint8Array(buf), editor));
+		}, { once: true });
+		input.addEventListener('cancel', cleanup, { once: true });
+		input.click();
+	}
+
+	async importVaultFile(file: TFile, editor: Editor | null = this.activeEditor()) {
+		await this.openWorkbook(file.name, new Uint8Array(await this.app.vault.readBinary(file)), editor);
+	}
+
+	/** Reads the file and shows the import dialog. Nothing is written until the user presses Import. */
+	async openWorkbook(name: string, bytes: Uint8Array, editor: Editor | null): Promise<Workbook | null> {
+		try {
+			const wb = readWorkbook(name, bytes, browserXml, this.settings.fillMerged);
+			new ImportModal(this, name, wb, editor).open();
+			return wb;
+		} catch (e) {
+			if (e instanceof SheetOpenError) new Notice('Could not import “' + name + '”. ' + e.message, 10000);
+			else { console.error('Sheetwise: read failed', e); new Notice('Could not import “' + name + '”: ' + ((e as Error).message || String(e)), 10000); }
+			return null;
+		}
+	}
+
+	/** Performs an import. Pro modes refuse without Pro (the dialog is not the only guard). */
+	async runImport(name: string, wb: Workbook, c: ImportChoice, editor: Editor | null): Promise<TFile | RowsResult | null> {
+		const pro = this.isPro();
+		if ((c.sheet === 'all' || c.mode === 'rows') && !pro) { new Notice('This import needs Sheetwise Pro.'); return null; }
+		const sheets = c.sheet === 'all' ? wb.sheets : [wb.sheets[c.sheet]];
+		const topt = { headerRow: c.headerRow, alignNumbers: this.settings.alignNumbers };
+		if (c.mode === 'rows') {
+			const total: RowsResult = { created: 0, updated: 0, unchanged: 0, skipped: 0, base: null };
+			for (const sh of sheets) {
+				const folder = sheets.length > 1 ? c.folder + '/' + sh.name : c.folder;
+				const plan = planRowNotes(sh.rows, { folder, titleColumn: c.titleColumn, keyColumn: c.keyColumn, sourceName: sheets.length > 1 ? sh.name : baseName(name) });
+				const r = await this.writeRowNotes(plan, c.keyColumn >= 0 ? uniqueHeaders((trimBlank(sh.rows)[0] ?? []).map((x) => x.text))[c.keyColumn] : null);
+				total.created += r.created; total.updated += r.updated; total.unchanged += r.unchanged; total.skipped += r.skipped; total.base = total.base ?? r.base;
+			}
+			new Notice('Sheetwise: ' + total.created + ' notes created, ' + total.updated + ' updated, ' + total.unchanged + ' unchanged' + (total.skipped ? ', ' + total.skipped + ' rows without a name skipped' : '') + '.');
+			if (total.base && this.settings.openAfter) { const f = this.app.vault.getAbstractFileByPath(total.base); if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f); }
+			return total;
+		}
+		const parts = sheets.map((sh) => ({ name: sh.name, md: toMarkdownTable(sh.rows, topt) }));
+		if (c.mode === 'cursor' && editor && sheets.length === 1) {
+			insertBlock(editor, parts[0].md);
+			new Notice('Inserted a table with ' + Math.max(0, trimBlank(sheets[0].rows).length - (c.headerRow ? 1 : 0)) + ' rows.');
+			return null;
+		}
+		let first: TFile | null = null;
+		for (const p of parts) {
+			const title = sheets.length > 1 || wb.sheets.length > 1 ? baseName(name) + ' – ' + p.name : baseName(name);
+			const path = await this.freePath((this.settings.folder ? this.settings.folder + '/' : '') + safeFileName(title) + '.md');
+			await this.ensureFolder(parentOf(path));
+			const f = await this.app.vault.create(path, p.md + '\n');
+			first = first ?? f;
+		}
+		new Notice('Imported “' + name + '” as ' + parts.length + (parts.length === 1 ? ' note.' : ' notes.'));
+		if (first && this.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(first);
+		return first;
+	}
+
+	/** Creates new notes and updates properties of existing ones. The note body is never rewritten. */
+	async writeRowNotes(plan: RowPlan, keyProp: string | null): Promise<RowsResult> {
+		const res: RowsResult = { created: 0, updated: 0, unchanged: 0, skipped: plan.skipped, base: null };
+		const folder = parentOf(plan.basePath);
+		if (folder) await this.ensureFolder(folder);
+		const byKey = new Map<string, TFile>();
+		if (keyProp) {
+			for (const f of this.app.vault.getFiles()) {
+				if (f.extension !== 'md' || parentOf(f.path) !== folder) continue;
+				const v = this.app.metadataCache.getFileCache(f)?.frontmatter?.[keyProp] as unknown;
+				if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') { const k = String(v).trim(); if (k) byKey.set(k, f); }
+			}
+		}
+		for (const n of plan.notes) {
+			const existing = (keyProp ? byKey.get(n.key) : undefined) ?? this.app.vault.getAbstractFileByPath(normalizePath(n.path));
+			if (existing instanceof TFile) {
+				let changed = false;
+				await this.app.fileManager.processFrontMatter(existing, (fm: Record<string, unknown>) => {
+					for (const [k, v] of Object.entries(n.props)) {
+						if (!sameValue(fm[k], v)) { fm[k] = v; changed = true; }
+					}
+				});
+				if (changed) res.updated++; else res.unchanged++;
+				continue;
+			}
+			await this.app.vault.create(await this.freePath(n.path), frontmatter(n.props));
+			res.created++;
+		}
+		const basePath = normalizePath(plan.basePath);
+		if (!this.app.vault.getAbstractFileByPath(basePath)) await this.app.vault.create(basePath, plan.base);
+		res.base = basePath;
+		return res;
+	}
+
+	/* ---------- paste ---------- */
+
+	onPaste(evt: ClipboardEvent, editor: Editor): void {
+		if (!this.settings.convertPaste || evt.defaultPrevented || !evt.clipboardData) return;
+		const rows = clipboardRows(evt.clipboardData.getData('text/html'), evt.clipboardData.getData('text/plain'));
+		if (!rows || rows.length < 2 || Math.max(...rows.map((r) => r.length)) < 2) return;
+		evt.preventDefault();
+		insertBlock(editor, toMarkdownTable(rows, { headerRow: this.settings.headerRow, alignNumbers: this.settings.alignNumbers }));
+	}
+
+	async pasteFromClipboard(editor: Editor) {
+		let html = '';
+		let text = '';
+		try {
+			const items = await navigator.clipboard.read();
+			for (const it of items) {
+				if (it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
+				if (it.types.includes('text/plain')) text = await (await it.getType('text/plain')).text();
+			}
+		} catch { try { text = await navigator.clipboard.readText(); } catch { /* no clipboard access */ } }
+		const rows = clipboardRows(html, text);
+		if (!rows || !rows.length) { new Notice('The clipboard has no spreadsheet cells. Copy cells in Excel, Google Sheets, Numbers or LibreOffice first.'); return; }
+		insertBlock(editor, toMarkdownTable(rows, { headerRow: this.settings.headerRow, alignNumbers: this.settings.alignNumbers }));
+	}
+
+	/* ---------- export ---------- */
+
+	async exportTableAtCursor(editor: Editor, file: TFile): Promise<TFile | null> {
+		const tables = findTables(editor.getValue());
+		if (!tables.length) { new Notice('This note has no Markdown table.'); return null; }
+		const line = editor.getCursor().line;
+		const t = tables.find((x) => line >= x.start && line <= x.end) ?? tables[0];
+		return this.saveExport(file, [{ name: file.basename, rows: t.rows, header: true }], file.basename + ' table');
+	}
+
+	async exportAllTables(file: TFile): Promise<TFile | null> {
+		if (!this.isPro()) { new Notice('Exporting all tables at once is part of Sheetwise Pro. The table at the cursor exports for free.'); this.openProSettings(); return null; }
+		const tables = findTables(await this.app.vault.cachedRead(file));
+		if (!tables.length) { new Notice('This note has no Markdown table.'); return null; }
+		return this.saveExport(file, tables.map((t, i) => ({ name: 'Table ' + (i + 1), rows: t.rows, header: true })), file.basename + ' tables', true);
+	}
+
+	async exportFolder(folder: TFolder): Promise<TFile | null> {
+		if (!this.isPro()) { new Notice('Exporting a folder of notes is part of Sheetwise Pro.'); this.openProSettings(); return null; }
+		const notes = folder.children.filter((f): f is TFile => f instanceof TFile && f.extension === 'md')
+			.sort((a, b) => a.basename.localeCompare(b.basename))
+			.map((f) => ({ name: f.basename, props: (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) }));
+		if (!notes.length) { new Notice('This folder has no notes.'); return null; }
+		const name = folder.isRoot() ? this.app.vault.getName() : folder.name;
+		const anchor = folder.children.find((f): f is TFile => f instanceof TFile) ?? null;
+		return this.saveExport(anchor, [{ name, rows: notesToRows(notes), header: true }], name, true, folder.isRoot() ? '' : folder.path);
+	}
+
+	private async saveExport(near: TFile | null, sheets: OutSheet[], title: string, forceXlsx = false, dir?: string): Promise<TFile> {
+		const xlsx = forceXlsx || sheets.length > 1 || this.settings.exportFormat === 'xlsx';
+		const folder = dir ?? (near ? parentOf(near.path) : '');
+		const path = await this.freePath((folder ? folder + '/' : '') + safeFileName(title) + (xlsx ? '.xlsx' : '.csv'));
+		const f = xlsx ? await this.app.vault.createBinary(path, toBuffer(writeXlsx(sheets))) : await this.app.vault.create(path, writeCsv(sheets[0].rows));
+		new Notice('Saved “' + path + '”. Open it in Excel, Numbers, LibreOffice or Google Sheets.');
+		return f;
+	}
+
+	/* ---------- vault helpers ---------- */
+
+	async freePath(p: string): Promise<string> {
+		const path = normalizePath(p);
+		const exists = (x: string) => !!this.app.vault.getAbstractFileByPath(x);
+		if (!exists(path)) return path;
+		const dot = path.lastIndexOf('.');
+		for (let i = 1; ; i++) { const c = path.slice(0, dot) + ' ' + i + path.slice(dot); if (!exists(c)) return c; }
+	}
+
+	async ensureFolder(path: string) {
+		if (!path) return;
+		let current = '';
+		for (const part of normalizePath(path).split('/')) {
+			current = current ? current + '/' + part : part;
+			const existing = this.app.vault.getAbstractFileByPath(current);
+			if (!existing) await this.app.vault.createFolder(current);
+			else if (!(existing instanceof TFolder)) throw new Error('“' + current + '” is a file, so it can\'t be used as a folder.');
+		}
+	}
+
+	async loadSettings() {
+		const raw = ((await this.loadData()) ?? {}) as Partial<Settings>;
+		this.settings = { ...DEFAULTS, ...raw, license: { ...EMPTY_LICENSE, ...(raw.license ?? {}) } };
+		this.keyStore = selectKeyStore(this.app);
+		this.settings.license.key = this.keyStore.load(this.settings.license.key);
+	}
+
+	async saveSettings() {
+		await this.saveData({ ...this.settings, license: { ...this.settings.license, key: this.keyStore.keyForDataJson(this.settings.license.key) } });
+	}
+}
+
+/* ---------- small helpers ---------- */
+
+export function clipboardRows(html: string, text: string): Cell[][] | null {
+	if (html && /<table/i.test(html)) {
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		const rows = readHtmlTable(doc);
+		if (rows && rows.length) return rows;
+	}
+	if (text && text.includes('\t')) return readCsv(text, 'clipboard', '\t').sheets[0].rows;
+	if (text && text.trim() && !text.includes('|')) return readCsv(text, 'clipboard', '\t').sheets[0].rows;
+	return null;
+}
+
+function insertBlock(editor: Editor, md: string) {
+	const cur = editor.getCursor('from');
+	const line = editor.getLine(cur.line);
+	const before = cur.ch > 0 && line.slice(0, cur.ch).trim() ? '\n\n' : cur.line > 0 && editor.getLine(cur.line - 1).trim() ? '\n' : '';
+	editor.replaceSelection(before + md + '\n');
+}
+
+function parentOf(p: string): string { return p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''; }
+function safeFileName(s: string): string { return s.replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Spreadsheet'; }
+function sameValue(a: unknown, b: PropValue): boolean {
+	if (a === undefined || a === null || a === '') return b === null || b === '';
+	if (typeof a === 'string' || typeof a === 'number' || typeof a === 'boolean') return String(a) === String(b);
+	return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** One settings row. The same rows feed getSettingDefinitions() (Obsidian 1.13+) and display() (older). */
+interface Row { name: string; desc?: string; visible?: () => boolean; build?: (st: Setting) => unknown }
+interface Section { heading?: string; rows: Row[] }
+
+class SheetwiseSettingTab extends PluginSettingTab {
+	private buyGate: BuyGate | null = null;
+	private consent: ConsentState | null = null;
+	private keyDraft = '';
+	constructor(app: App, private plugin: SheetwisePlugin) { super(app, plugin); }
+
+	hide(): void { this.buyGate = null; this.consent = null; }
+
+	private refresh(): void {
+		if (requireApiVersion('1.13.0')) this.update();
+		else this.renderLegacy();
+	}
+
+	private proRows(): Row[] {
+		const lic = this.plugin.license;
+		const pro = lic.isPro();
+		const rows: Row[] = [];
+		const status = pro ? 'Pro is active. Works offline for ' + lic.graceDaysLeft() + ' more day' + (lic.graceDaysLeft() === 1 ? '' : 's') + '.'
+			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Importing a sheet as a Markdown table, converting pasted cells and exporting the table at the cursor are free.';
+		rows.push({ name: 'Status', desc: lic.state.message ? status + ' ' + lic.state.message : status,
+			build: () => {
+				if (!CHECKOUT_READY || pro) return;
+				const gate = this.buyGate ?? (this.buyGate = new BuyGate(obsidianHttpGetJson));
+				void gate.ensure(() => this.refresh());
+			} });
+		const gateState = () => this.buyGate?.current ?? 'unknown';
+		const buyRows: Row[] = [
+			{ name: 'Sheetwise Pro', desc: 'Adds ' + PRO_SUMMARY + '. ' + PRICE_LABEL + ' once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
+			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
+			{ name: 'Sheetwise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.', visible: () => CHECKOUT_READY && !pro && gateState() === 'error' },
+			{ name: 'Get Sheetwise Pro', desc: 'Adds ' + PRO_SUMMARY + '. ' + PRICE_LABEL + ' once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.',
+				visible: () => CHECKOUT_READY && !pro && gateState() === 'show',
+				build: (st) => {
+					st.infoEl.querySelectorAll('.iw-consent-block').forEach((e) => e.remove());
+					const consent = this.consent = new ConsentState();
+					const { block } = buildConsentBlock(st.infoEl, consent, () => openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
+						if (!CHECKOUT_READY) { new Notice('Sheetwise Pro is not on sale yet.'); return; }
+						window.open(u);
+					}), (u) => { window.open(u); });
+					return () => block.remove();
+				} },
+		];
+		const keyFirst = !!lic.state.key;
+		if (!keyFirst) rows.push(...buyRows);
+		rows.push({ name: 'This device', visible: () => !!lic.state.key, desc: 'Device code ' + this.plugin.deviceCode + '. In the Polar customer portal this device is listed as "' + this.plugin.deviceLabel + '".' });
+		this.keyDraft = lic.state.key;
+		rows.push({ name: 'License key',
+			desc: (this.plugin.keyStore.kind === 'keychain' ? 'Kept in Obsidian Keychain, not in your vault. '
+				: 'Your Obsidian version has no Keychain, so the key is kept in plain text in this plugin\'s data.json. Update Obsidian to 1.11.4 or later to keep it in Keychain. ')
+				+ 'Sent only to Polar (api.polar.sh) when you press Activate, then at most once a day.',
+			build: (st) => st
+				.addText((t) => { t.inputEl.type = 'password'; t.setPlaceholder('License key').setValue(this.keyDraft).onChange((v) => { this.keyDraft = v.trim(); }); })
+				.addButton((b) => b.setButtonText('Activate').setCta().onClick(async () => {
+					if (!this.keyDraft) { new Notice('Paste your license key first.'); return; }
+					b.setDisabled(true);
+					await lic.activate(this.keyDraft, this.plugin.deviceLabel);
+					this.refresh();
+				}))
+				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); this.refresh(); })) });
+		if (keyFirst) rows.push(...buyRows);
+		return rows;
+	}
+
+	private sections(): Section[] {
+		const s = this.plugin.settings;
+		const save = () => this.plugin.saveSettings();
+		const general: Row[] = [
+			{ name: 'Import a spreadsheet', desc: 'Choose an .xlsx or .csv file in your vault or on this device.',
+				build: (st) => st.addButton((b) => b.setButtonText('Import…').onClick(() => this.plugin.openPicker())) },
+			{ name: 'Folder for imported notes', desc: 'New table notes and row notes go here. Leave empty to use the vault root.',
+				build: (st) => st.addText((t) => t.setPlaceholder('Vault root').setValue(s.folder).onChange(async (v) => { s.folder = v.trim(); await save(); })) },
+			{ name: 'First row is the header', desc: 'Off: every row is data and columns are named Column 1, Column 2…',
+				build: (st) => st.addToggle((t) => t.setValue(s.headerRow).onChange(async (v) => { s.headerRow = v; await save(); })) },
+			{ name: 'Convert pasted spreadsheet cells', desc: 'Cells copied from Excel, Google Sheets, Numbers or LibreOffice become a Markdown table when you paste. Single cells and normal text paste as usual.',
+				build: (st) => st.addToggle((t) => t.setValue(s.convertPaste).onChange(async (v) => { s.convertPaste = v; await save(); })) },
+			{ name: 'Repeat merged cells', desc: 'A merged cell\'s value is copied into every cell it covered, so each row stays complete.',
+				build: (st) => st.addToggle((t) => t.setValue(s.fillMerged).onChange(async (v) => { s.fillMerged = v; await save(); })) },
+			{ name: 'Right-align number columns',
+				build: (st) => st.addToggle((t) => t.setValue(s.alignNumbers).onChange(async (v) => { s.alignNumbers = v; await save(); })) },
+			{ name: 'Export a single table as', desc: 'Exports with several sheets are always .xlsx.',
+				build: (st) => st.addDropdown((d) => d.addOption('xlsx', 'Excel workbook (.xlsx)').addOption('csv', 'CSV (.csv)').setValue(s.exportFormat).onChange(async (v) => { s.exportFormat = v as 'xlsx' | 'csv'; await save(); })) },
+			{ name: 'Open the result after import',
+				build: (st) => st.addToggle((t) => t.setValue(s.openAfter).onChange(async (v) => { s.openAfter = v; await save(); })) },
+		];
+		const more: Row[] = MORE_PLUGINS.map((p) => ({
+			name: p.name, desc: p.desc,
+			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open('obsidian://show-plugin?id=' + p.id); })),
+		}));
+		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from Smallbench Labs', rows: more }];
+	}
+
+	private static fill(st: Setting, r: Row): void | (() => void) {
+		st.setName(r.name);
+		if (r.desc) st.setDesc(r.desc);
+		const cleanup = r.build?.(st);
+		return typeof cleanup === 'function' ? cleanup as () => void : undefined;
+	}
+
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		return this.sections().map((sec): SettingDefinitionGroup => ({
+			type: 'group',
+			heading: sec.heading,
+			items: sec.rows.map((r) => ({ name: r.name, desc: r.desc, visible: r.visible, render: (st: Setting) => SheetwiseSettingTab.fill(st, r) })),
+		}));
+	}
+
+	display(): void { this.renderLegacy(); }
+
+	private renderLegacy(): void {
+		const { containerEl: el } = this;
+		el.empty();
+		el.addClass('sheetwise-settings');
+		for (const sec of this.sections()) {
+			if (sec.heading) new Setting(el).setName(sec.heading).setHeading();
+			for (const r of sec.rows) if (!r.visible || r.visible()) SheetwiseSettingTab.fill(new Setting(el), r);
+		}
+	}
+}

@@ -1,0 +1,10 @@
+{
+	"id": "sheetwise",
+	"name": "Sheetwise",
+	"version": "0.1.0",
+	"minAppVersion": "1.5.7",
+	"description": "Import Excel and CSV files as Markdown tables or as one note per row with a Base, paste cells as tables, and export tables to Excel. Optional Pro upgrade.",
+	"author": "Smallbench Labs",
+	"authorUrl": "https://github.com/formchime",
+	"isDesktopOnly": false
+}
