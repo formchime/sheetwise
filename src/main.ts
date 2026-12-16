@@ -16,7 +16,7 @@ import { CHECKOUT_READY, CHECKOUT_URL } from './license/checkout';
 import { ConsentState, openCheckoutIfConsented, PRICE_LABEL } from './license/consent';
 import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
-import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+import { appLocalStore, buildDeviceLabel, dataJsonDeviceStore, getDeviceCode } from './license/deviceLabel';
 
 interface Settings {
 	folder: string;
@@ -27,6 +27,8 @@ interface Settings {
 	exportFormat: 'xlsx' | 'csv';
 	openAfter: boolean;
 	license: LicenseCache;
+	/** Device code, only written on Obsidian versions without app.loadLocalStorage (before 1.8.7). */
+	deviceCode?: string;
 }
 
 const DEFAULTS: Settings = {
@@ -116,7 +118,7 @@ class ImportModal extends Modal {
 		const c = this.choice;
 		if (this.wb.sheets.length > 1) {
 			new Setting(contentEl).setName('Sheet').setDesc(this.wb.sheets.length + ' sheets in this workbook.').addDropdown((d) => {
-				this.wb.sheets.forEach((sh, i) => d.addOption(String(i), sh.name + ' (' + Math.max(0, trimBlank(sh.rows).length - 1) + ' rows)'));
+				this.wb.sheets.forEach((sh, i) => { d.addOption(String(i), sh.name + ' (' + Math.max(0, trimBlank(sh.rows).length - 1) + ' rows)'); });
 				d.addOption('all', 'All sheets, one note each (Pro)');
 				d.setValue(String(c.sheet)).onChange((v) => { c.sheet = v === 'all' ? 'all' : parseInt(v, 10); this.redraw(); });
 			});
@@ -136,13 +138,13 @@ class ImportModal extends Modal {
 			if (c.mode !== 'rows') return;
 			const heads = this.headers();
 			new Setting(rowsBox).setName('Note name from column').addDropdown((d) => {
-				heads.forEach((h, i) => d.addOption(String(i), h));
+				heads.forEach((h, i) => { d.addOption(String(i), h); });
 				d.setValue(String(c.titleColumn)).onChange((v) => { c.titleColumn = parseInt(v, 10); this.redraw(); });
 			});
 			new Setting(rowsBox).setName('Match existing notes by').setDesc('On a second import, notes are found by this value and only their properties are updated. Your writing below the properties is never changed.')
 				.addDropdown((d) => {
 					d.addOption('-1', 'Note name');
-					heads.forEach((h, i) => d.addOption(String(i), 'Column “' + h + '”'));
+					heads.forEach((h, i) => { d.addOption(String(i), 'Column “' + h + '”'); });
 					d.setValue(String(c.keyColumn)).onChange((v) => { c.keyColumn = parseInt(v, 10); });
 				});
 			new Setting(rowsBox).setName('Folder').addText((t) => t.setValue(c.folder).onChange((v) => { c.folder = v.trim(); }));
@@ -212,7 +214,11 @@ export default class SheetwisePlugin extends Plugin {
 
 	async onload() {
 		await this.loadSettings();
-		this.deviceCode = getDeviceCode(appLocalStore(this.app));
+		// Device-local storage when Obsidian has it; otherwise this plugin's data.json (never window.localStorage).
+		const store = appLocalStore(this.app) ?? dataJsonDeviceStore(this.settings);
+		this.deviceCode = getDeviceCode(store);
+		// Written straight to data.json; the key itself stays out of data.json when Keychain holds it.
+		if (store.needsSave) await this.saveData({ ...this.settings, license: { ...this.settings.license, key: this.keyStore.keyForDataJson(this.settings.license.key) } });
 		this.deviceLabel = buildDeviceLabel(Platform, this.deviceCode);
 		this.license = new LicenseManager(this.settings.license, DEFAULT_LICENSE_CONFIG, httpPost, () => Date.now(), async (cache) => {
 			this.keyStore.save(cache.key);

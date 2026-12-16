@@ -11,6 +11,7 @@ import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
 import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checkout';
 import { PRICE_LABEL, TERMS_URL } from '../src/license/consent';
 import { makePolarPost, POLAR_VERSION } from '../src/license/polarHttp';
+import { appLocalStore, dataJsonDeviceStore, getDeviceCode, DEVICE_CODE_KEY } from '../src/license/deviceLabel';
 
 let passed = 0;
 const failures: string[] = [];
@@ -200,6 +201,25 @@ test('every Polar request carries Polar-Version: 2026-10', async () => {
 	assert(seen.length >= 2, 'requests made: ' + seen.length);
 	for (const s2 of seen) { has(s2.url, 'api.polar.sh'); eq(s2.headers['Polar-Version'], '2026-10', s2.url); }
 	assert(seen.some((s2) => s2.url.includes('/activate')) && seen.some((s2) => s2.url.includes('/validate')), 'activate + validate sent: ' + seen.map((x) => x.url).join(' '));
+});
+
+test('device code: app.loadLocalStorage when available; data.json fallback otherwise; never window.localStorage', () => {
+	const mem = new Map<string, unknown>();
+	const app = { loadLocalStorage: (k: string) => mem.get(k) ?? null, saveLocalStorage: (k: string, v: string) => { mem.set(k, v); } };
+	const st = appLocalStore(app);
+	assert(st, 'app store');
+	const c1 = getDeviceCode(st, () => 0.5);
+	eq(mem.get(DEVICE_CODE_KEY), c1); eq(getDeviceCode(st), c1, 'stable');
+	eq(appLocalStore({}), null, 'old Obsidian -> null');
+	const settings: { deviceCode?: string } = {};
+	const fb = dataJsonDeviceStore(settings);
+	const c2 = getDeviceCode(fb, () => 0.25);
+	eq(settings.deviceCode, c2, 'stored in settings'); eq(fb.needsSave, true, 'needs save');
+	const fb2 = dataJsonDeviceStore(settings);
+	eq(getDeviceCode(fb2), c2, 'reloaded from data.json'); assert(!fb2.needsSave, 'no rewrite');
+	settings.deviceCode = 'BAD!';
+	const c3 = getDeviceCode(dataJsonDeviceStore(settings), () => 0.75);
+	assert(/^[0-9a-z]{4}$/.test(c3) && settings.deviceCode === c3, 'invalid code replaced');
 });
 
 void Promise.all(jobs).then(() => {
