@@ -20,6 +20,14 @@ class FakeEditor {
 	getCursor() { return { line: this.line, ch: this.ch }; }
 	getLine(n: number) { return this.text.split('\n')[n] ?? ''; }
 	replaceSelection(s: string) { const lines = this.text.split('\n'); const l = lines[this.line] ?? ''; lines[this.line] = l.slice(0, this.ch) + s + l.slice(this.ch); this.text = lines.join('\n'); }
+	replaceRange(s: string, from: { line: number; ch: number }, to: { line: number; ch: number }) {
+		const lines = this.text.split('\n');
+		const start = lines.slice(0, from.line).concat([(lines[from.line] ?? '').slice(0, from.ch)]);
+		const endTail = (lines[to.line] ?? '').slice(to.ch);
+		const inserted = s.split('\n');
+		inserted[inserted.length - 1] = inserted[inserted.length - 1] + endTail;
+		this.text = start.slice(0, -1).concat([start[start.length - 1] + inserted[0]], inserted.slice(1), lines.slice(to.line + 1)).join('\n');
+	}
 }
 
 void (async () => {
@@ -27,8 +35,9 @@ void (async () => {
 	const plugin = new SheetwisePlugin(app as never, { id: 'sheetwise' } as never);
 	await plugin.onload();
 	const ids = plugin.commands.map((c) => c.id).join(',');
-	assert(ids === 'import-spreadsheet,paste-as-table,export-table,export-all-tables,export-folder,open-pro-settings', 'commands ' + ids);
+	assert(ids === 'import-spreadsheet,paste-as-table,export-table,export-all-tables,export-folder,sort-table,filter-table,summarize-table,align-table,copy-table-markdown,copy-table-tsv,batch-import-folder,open-pro-settings', 'commands ' + ids);
 	assert(plugin.commands.every((c) => !c.id.includes('sheetwise')), 'command ids must not contain the plugin id');
+	assert(plugin.extensions.csv === 'sheetwise-csv' && plugin.extensions.tsv === 'sheetwise-csv' && plugin.extensions.xlsx === 'sheetwise-xlsx' && plugin.extensions.xlsm === 'sheetwise-xlsx', 'table views ' + JSON.stringify(plugin.extensions));
 	assert(!plugin.isPro(), 'free by default');
 
 	const bytes = new Uint8Array(readFileSync(join(__dirname, '..', 'test', 'fixtures', 'lo', 'openpyxl.xlsx')));
@@ -150,6 +159,44 @@ void (async () => {
 			const lm2 = new LicenseManager({ ...EMPTY_LICENSE }, DEFAULT_LICENSE_CONFIG, async () => ({ status: 200, json: { ...ok, benefit_id: 'f52b112a-940e-4eee-9c3a-8035a6120780' } }), () => 1e12, async () => {});
 			await lm2.activate('KEY-OTHER', plugin.deviceLabel);
 			assert(!lm2.isPro(), 'other product key stays locked');
+		}
+
+		// Free table-at-cursor tools: sort, filter, align, summary, clipboard text.
+		{
+			const note = '| Name | Pages |\n| --- | ---: |\n| Dune | 412 |\n| A B | 10 |\n| Dune | 412 |\n';
+			const ed = new FakeEditor(note, 3, 0);
+			assert(plugin.applySort(ed as never, 1, 'asc') && ed.text.includes('| A B | 10 |') && ed.text.indexOf('| A B | 10 |') < ed.text.indexOf('| Dune | 412 |'), 'sort pages: ' + ed.text);
+			const edf = new FakeEditor(note, 2, 0);
+			assert(plugin.applyFilter(edf as never, 'a b') && edf.text.includes('| A B | 10 |') && !edf.text.includes('| Dune |'), 'filter: ' + edf.text);
+			const eds = new FakeEditor(note, 2, 0);
+			const sum = plugin.tableSummary(eds as never);
+			assert(sum && sum.rowCount === 3 && sum.stats[1].numeric && sum.stats[1].sum === 834 && sum.stats[1].min === 10 && sum.stats[1].max === 412, 'summary ' + JSON.stringify(sum));
+			const eda = new FakeEditor('| a | b |\n| --- | --- |\n| long | x |\n', 2, 0);
+			assert(plugin.alignTableAtCursor(eda as never) && eda.text.includes('| long | x   |'), 'align: ' + JSON.stringify(eda.text));
+			const tsv = plugin.tableClipboard(new FakeEditor(note, 2, 0) as never, 'tsv');
+			assert(tsv === 'Name\tPages\nDune\t412\nA B\t10\nDune\t412', 'tsv ' + JSON.stringify(tsv));
+			const md = plugin.tableClipboard(new FakeEditor(note, 2, 0) as never, 'markdown');
+			assert(md && md.includes('| Name | Pages |') && md.includes('| Dune | 412 |'), 'markdown clipboard');
+		}
+
+		// Batch folder import: free preview writes nothing; Pro writes one note per file and never overwrites.
+		{
+			await app.vault.createFolder('Inbox');
+			await app.vault.create('Inbox/one.csv', 'Title,N\nAlpha,1\n');
+			await app.vault.create('Inbox/two.csv', 'Title,N\nBeta,2\n');
+			const inbox = app.vault.getAbstractFileByPath('Inbox') as TFolder;
+			plugin.isPro = () => false;
+			const before = app.vault.files.size;
+			const preview = await plugin.previewBatch(inbox);
+			assert(preview.files.length === 2 && preview.previewMarkdown.includes('| Title | N |') && preview.previewMarkdown.includes('Alpha'), 'batch preview ' + preview.previewMarkdown);
+			assert(await plugin.runBatchImport(inbox) === 0 && app.vault.files.size === before, 'batch refused without Pro');
+			plugin.isPro = () => true;
+			assert(await plugin.runBatchImport(inbox) === 2, 'batch wrote two notes');
+			const alpha = app.vault.getFiles().find((f) => f.basename === 'one' && f.extension === 'md');
+			assert(alpha && (alpha.data as string).includes('| Alpha | 1 |'), 'batch note ' + alpha?.path);
+			const again = await plugin.runBatchImport(inbox);
+			assert(again === 2 && app.vault.getFiles().some((f) => f.path.endsWith('one 1.md')), 'batch never overwrites');
+			plugin.isPro = () => false;
 		}
 	}
 	console.log('plugin smoke test passed');

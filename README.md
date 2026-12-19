@@ -1,8 +1,8 @@
 # Sheetwise
 
-Import Excel and CSV files into Obsidian as Markdown tables, or as one note per row with properties and a ready-made Base. Paste cells from a spreadsheet as a clean table, and export tables back to Excel. Built for desktop and mobile. Everything runs on your device: no Excel needed, no account and no upload.
+Open Excel and CSV files in Obsidian as real tables, import them as Markdown tables, or as one note per row with properties and a ready-made Base. Paste cells from a spreadsheet as a clean table, and export tables back to Excel. Built for desktop and mobile. Everything runs on your device: no Excel needed, no account and no upload.
 
-**Optional payments.** Importing a sheet as a Markdown table, converting pasted spreadsheet cells and exporting the table at the cursor are free, with no time limit. An optional one-time Pro upgrade adds one note per row with typed properties and a Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, and Excel export of all tables in a note or of a whole folder of notes. See [Pro](#pro) below.
+**Optional payments.** Opening a spreadsheet as a table, importing a sheet as a Markdown table, converting pasted spreadsheet cells, searching and summarizing tables, and exporting the table at the cursor are free, with no time limit. An optional one-time Pro upgrade adds one note per row with typed properties and a Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, Excel export of all tables in a note or of a whole folder of notes, and importing every spreadsheet in a folder as Markdown tables. See [Pro](#pro) below.
 
 ## Install
 
@@ -11,6 +11,14 @@ In Obsidian, open **Settings → Community plugins → Browse**, search for **Sh
 To install by hand, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/formchime/sheetwise/releases/latest), put them in `.obsidian/plugins/sheetwise/` inside your vault, then enable Sheetwise under **Settings → Community plugins**.
 
 ## How to use it
+
+**Open a spreadsheet as a table**
+
+Click a `.csv` or `.tsv` file to edit it as a table, or an `.xlsx` / `.xlsm` workbook to browse it. The header stays put while you scroll. Search filters rows and shows the match count. Duplicate rows are highlighted. The footer shows how many cells are filled in each column, and sum, average, min and max when the column is numeric. Click a column name to sort. In a CSV or TSV you can edit cells, add a row or column, undo, and save the sorted order. **Copy as Markdown table** and **Copy as spreadsheet cells** copy the rows that match the search. Turn off **Open .csv and .tsv files as tables** in settings if you want those files as plain text.
+
+**Work with a Markdown table in a note**
+
+Put the cursor in a table and run **Sort the table at the cursor**, **Filter rows in the table at the cursor**, **Summarize columns in the table at the cursor**, **Align the table at the cursor**, **Copy the table at the cursor as a Markdown table**, or **Copy the table at the cursor as spreadsheet cells**.
 
 **Import a file**
 
@@ -46,6 +54,10 @@ Put the cursor in a table and run **Sheetwise: Export the table at the cursor to
 | Every sheet of a workbook | One note (or one folder of row notes) per sheet | | ✓ |
 | All tables in a note | One workbook, one sheet per table | | ✓ |
 | A folder of notes | One row per note, one column per property | | ✓ |
+| A `.csv` / `.tsv` file in the vault | Editable table with search, sort and column summaries | ✓ | ✓ |
+| An `.xlsx` / `.xlsm` workbook in the vault | Read-only table, one tab per sheet | ✓ | ✓ |
+| A Markdown table in a note | Sort, filter, align, column summary, copy | ✓ | ✓ |
+| Every spreadsheet in a folder | One Markdown table note per file (preview is free) | | ✓ |
 
 Not supported: old binary .xls files and .numbers/.ods files (save them as .xlsx or .csv first), charts, pictures, cell colours and fonts, and formulas that were never calculated (some generated files have no saved results; open and save them in Excel first).
 
@@ -53,13 +65,13 @@ Not supported: old binary .xls files and .numbers/.ods files (save them as .xlsx
 
 Sheetwise Pro is a one-time purchase of US$9 (plus tax where it applies), with no subscription. Details and the buy button are on the [Sheetwise page](https://formchime.com/sheetwise/#pro). It adds the Pro rows in the table above. The free features will stay free.
 
-When you choose one note per row or all sheets in the import dialog, Sheetwise says that this is a Pro feature and offers **See Sheetwise Pro**.
+When you choose one note per row or all sheets in the import dialog, or you ask to import every spreadsheet in a folder, Sheetwise says that this is a Pro feature and offers **See Sheetwise Pro**. Folder import still shows a preview of the files and of the first table, and writes nothing until Pro is active.
 
 Pro will not be sold in Japan. After you buy, Polar emails you a license key; paste it into the plugin's settings and press **Activate**. One key works on up to 5 devices.
 
 ## Network use
 
-- Importing, pasting and exporting never use the network. Files are read and written on your device and never uploaded. A file picked from your device is read once and is not copied into your vault.
+- Opening tables, importing, pasting and exporting never use the network. Files are read and written on your device and never uploaded. A file picked from your device is read once and is not copied into your vault.
 - Pro license (only after you enter a key and press **Activate**): the key, the FormChime Polar organization ID, an activation ID and a device label such as `Obsidian – macOS – a1b2` are sent to Polar (`api.polar.sh`) to activate and validate the key, then at most once a day. **Remove** sends the key and activation ID to Polar to free the device slot. A key is accepted only if Polar reports the Sheetwise Pro license benefit (`benefit_id` check), so keys for other FormChime products do not unlock Pro. Pro keeps working offline for 7 days after the last successful check.
 - Opening the settings tab without an active key calls `https://formchime.com/api/region` to decide whether to show Buy Pro (it is not sold in Japan). The server sees only your IP address and stores nothing.
 - No telemetry, analytics or ads. Spreadsheet contents, note contents, file names and vault names are never sent anywhere.
@@ -93,7 +105,7 @@ Email support@formchime.com.
 npm install
 npm run build   # type check + bundle main.js
 npm run lint
-npm test        # XLSX/CSV reading and writing, tables, row notes, license rules, plugin smoke test
+npm test        # XLSX/CSV reading and writing, tables, search and summaries, row notes, license rules, plugin smoke test
 ```
 
 ## License

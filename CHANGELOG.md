@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 – 2026-12-19
+
+- Open `.csv` and `.tsv` files as editable tables, and `.xlsx` / `.xlsm` workbooks as read-only tables, with a frozen header, live search and match count, duplicate-row highlighting, and column summaries (count, unique, and sum/average/min/max for numeric columns).
+- CSV and TSV tables can be edited in place: change a cell, add a row or column, undo or redo, and save a sorted order. Copy the visible rows as a Markdown table or as spreadsheet cells.
+- Markdown tables in notes: sort by a column, keep rows that match a search, align the source, summarize columns, and copy as Markdown or as spreadsheet cells.
+- Pro: import every spreadsheet in a folder as Markdown tables. Free users can preview the folder and still import files one by one.
+
 ## 0.1.1 – 2026-12-17
 
 - Directory review clean-up; no feature changes.

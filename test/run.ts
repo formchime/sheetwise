@@ -4,6 +4,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { DOMParser } from '@xmldom/xmldom';
 import { readXlsx, readCsv, readHtmlTable, parseCsv, detectDelimiter, classifyFormat, serialToIso, isoToSerial, colLetters, colIndex, Cell } from '../src/sheet';
 import { toMarkdownTable, findTables, planRowNotes, frontmatter, notesToRows, uniqueHeaders, buildBase } from '../src/markdown';
+import { alignMarkdownTable, cellsFromGrid, columnStats, duplicateRowIndexes, filterTable, matchLabel, parseGrid, serializeGrid, sortTable, tableToTsv, addGridRow, addGridColumn, setGridCell, pushUndo, popUndo } from '../src/tableOps';
 import { writeXlsx, writeCsv, sheetNames } from '../src/xlsxWrite';
 import { SheetOpenError } from '../src/zip';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from '../src/license/licenseManager';
@@ -220,6 +221,54 @@ test('device code: app.loadLocalStorage when available; data.json fallback other
 	settings.deviceCode = 'BAD!';
 	const c3 = getDeviceCode(dataJsonDeviceStore(settings), () => 0.75);
 	assert(/^[0-9a-z]{4}$/.test(c3) && settings.deviceCode === c3, 'invalid code replaced');
+});
+
+/* ---------- table view helpers ---------- */
+test('table search: match count, case-insensitive, links, empty query keeps every row', () => {
+	const rows: Cell[][] = [[S('Title'), S('Link')], [S('Dune'), { kind: 'string', text: 'site', link: 'https://example.org/dune' }], [S('Hyperion'), S('other')]];
+	eq(filterTable(rows, '', true).matchCount, 2);
+	eq(filterTable(rows, 'DUNE', true).matchCount, 1);
+	eq(filterTable(rows, 'example.org', true).body[0][0].text, 'Dune');
+	eq(filterTable(rows, 'zzz', true).matchCount, 0);
+	eq(matchLabel(1, 2, 'dune'), '1 of 2 rows');
+	eq(matchLabel(2, 2, ''), '2 rows');
+});
+test('column stats: filled, unique, and sum/avg/min/max only for numeric columns', () => {
+	const rows: Cell[][] = [[S('Name'), S('Pages'), S('Note')], [S('A'), N(10), S('x')], [S('B'), N(30), S('')], [S('A'), { kind: 'empty', text: '' }, S('y')]];
+	const st = columnStats(rows, true);
+	eq(st[0].filled, 3); eq(st[0].unique, 2); eq(st[0].numeric, false);
+	eq(st[1].numeric, true); eq(st[1].sum, 40); eq(st[1].avg, 20); eq(st[1].min, 10); eq(st[1].max, 30); eq(st[1].filled, 2);
+	eq(st[2].numeric, false); eq(st[2].filled, 2);
+});
+test('sort keeps the header, orders numbers, and sinks empty cells', () => {
+	const rows: Cell[][] = [[S('N')], [N(3)], [{ kind: 'empty', text: '' }], [N(1)], [N(2)]];
+	eq(sortTable(rows, 0, 'asc', true).slice(1).map((r) => r[0].text).join(','), '1,2,3,');
+	eq(sortTable(rows, 0, 'desc', true).slice(1).map((r) => r[0].text).join(','), '3,2,1,');
+});
+test('duplicate rows are all marked; header is ignored', () => {
+	const rows: Cell[][] = [[S('A')], [S('x')], [S('y')], [S('x')]];
+	const d = duplicateRowIndexes(rows, true);
+	assert(d.has(1) && d.has(3) && !d.has(0) && !d.has(2), 'dups ' + [...d].join(','));
+});
+test('CSV grid round trip, TSV, add row/column, undo stack', () => {
+	const parsed = parseGrid('Name,Note\nA,"x, y"\n', ',');
+	eq(parsed.grid[1][1], 'x, y');
+	const back = parseGrid(serializeGrid(parsed.grid, ','), ',');
+	eq(back.grid[1][1], 'x, y');
+	eq(parseGrid('a\tb\n1\t2\n', '\t').delimiter, '\t');
+	eq(cellsFromGrid([['n'], ['3']])[1][0].kind, 'number');
+	eq(addGridRow([['a']]).length, 2);
+	eq(addGridColumn([['a', 'b']])[0].length, 3);
+	eq(setGridCell([['a']], 0, 0, 'z')[0][0], 'z');
+	const u = popUndo(pushUndo([], [['a']]));
+	eq(u.grid?.[0][0], 'a');
+	eq(tableToTsv([[S('a b'), S('c')]]), 'a b\tc');
+});
+test('align Markdown table pads columns and keeps numeric delimiter', () => {
+	const aligned = alignMarkdownTable('| a | b |\n| --- | ---: |\n| long | 1 |');
+	has(aligned, '| long |    1 |');
+	has(aligned, '| a    |    b |');
+	has(aligned, '---:');
 });
 
 void Promise.all(jobs).then(() => {

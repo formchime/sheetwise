@@ -1,7 +1,7 @@
 {
 	"name": "sheetwise",
-	"version": "0.1.1",
-	"description": "Import Excel and CSV files as Markdown tables or notes with properties, paste spreadsheet cells as tables, export tables to Excel. Works on desktop and mobile.",
+	"version": "0.2.0",
+	"description": "Open Excel and CSV files as tables, import them as Markdown tables or notes with properties, paste spreadsheet cells as tables, export tables to Excel. Works on desktop and mobile.",
 	"scripts": {
 		"build": "tsc --noEmit -p . && node esbuild.config.mjs production",
 		"dev": "node esbuild.config.mjs",

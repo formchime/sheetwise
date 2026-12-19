@@ -28,7 +28,11 @@ export class Vault {
 	async create(p: string, data: string) { return this.add(p, data); }
 	async createBinary(p: string, data: ArrayBuffer) { return this.add(p, data); }
 	async createFolder(p: string) { if (this.files.has(p)) throw new Error('Folder exists: ' + p); const f = new TFolder(); f.path = p; f.name = split(p).name; this.files.set(p, f); this.attach(f); }
-	async readBinary(f: TFile) { return f.data as ArrayBuffer; }
+	async readBinary(f: TFile) {
+		if (typeof f.data === 'string') return new TextEncoder().encode(f.data).buffer;
+		return f.data as ArrayBuffer;
+	}
+	async read(f: TFile) { return typeof f.data === 'string' ? f.data : new TextDecoder().decode(f.data as ArrayBuffer); }
 	async cachedRead(f: TFile) { return f.data as string; }
 	async modify(f: TFile, data: string) { f.data = data; }
 }
@@ -63,6 +67,13 @@ export class FileManager {
 	}
 }
 export class MarkdownView { editor: unknown; file: TFile | null = null; }
+export class WorkspaceLeaf { async setViewState() { /* stub */ } }
+export class ItemView {
+	contentEl = { empty() {}, addClass() {}, createDiv() { return this.contentEl; }, createEl() { return this.contentEl; }, createSpan() { return this.contentEl; }, querySelector() { return null; } };
+	constructor(public leaf: WorkspaceLeaf, public app?: App) {}
+}
+export class FileView extends ItemView { file: TFile | null = null; }
+export class TextFileView extends FileView { data = ''; requestSave() {} }
 export class App {
 	vault = new Vault(); fileManager = new FileManager(this.vault); metadataCache = new MetadataCache(this.vault);
 	opened: string[] = [];
@@ -72,12 +83,16 @@ export class App {
 export class Plugin {
 	commands: Array<{ id: string; name: string }> = [];
 	events: unknown[] = [];
+	views: Record<string, unknown> = {};
+	extensions: Record<string, string> = {};
 	data: unknown = null;
 	manifest = { id: 'sheetwise' };
 	constructor(public app: App, manifest?: unknown) { if (manifest) this.manifest = manifest as { id: string }; }
 	addRibbonIcon() { return {}; }
 	addCommand(c: { id: string; name: string }) { this.commands.push(c); return c; }
 	registerEvent(e: unknown) { this.events.push(e); }
+	registerView(type: string, factory: unknown) { this.views[type] = factory; }
+	registerExtensions(exts: string[], type: string) { for (const e of exts) this.extensions[e] = type; }
 	addSettingTab() {}
 	async loadData() { return this.data; }
 	async saveData(d: unknown) { this.data = d; }
