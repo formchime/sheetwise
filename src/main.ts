@@ -1,11 +1,14 @@
 import {
 	App, ButtonComponent, Editor, FuzzyMatch, FuzzySuggestModal, MarkdownView, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting,
-	SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, TFolder, normalizePath, requestUrl, requireApiVersion,
+	SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, TFolder, normalizePath, requestUrl, requireApiVersion, WorkspaceLeaf,
 } from 'obsidian';
 import { Cell, readCsv, readHtmlTable, readXlsx, trimBlank, Workbook } from './sheet';
 import { SheetOpenError } from './zip';
 import { XmlParser } from './xml';
-import { findTables, frontmatter, notesToRows, planRowNotes, PropValue, RowPlan, toMarkdownTable, uniqueHeaders } from './markdown';
+import { findTables, frontmatter, MdTable, notesToRows, planRowNotes, PropValue, RowPlan, toMarkdownTable, uniqueHeaders } from './markdown';
+import { alignMarkdownTable, columnStats, ColumnStat, filterTable, sortTable, SortDir, tableAtLine, tableToTsv } from './tableOps';
+import { BatchImportModal, BatchPreview, FilterTableModal, SortTableModal, SummaryModal } from './tableUi';
+import { CSV_VIEW, CsvTableView, TableViewHost, XLSX_VIEW, XlsxTableView } from './tableView';
 import { OutSheet, writeCsv, writeXlsx } from './xlsxWrite';
 import { LicenseManager, DEFAULT_LICENSE_CONFIG } from './license/licenseManager';
 import { EMPTY_LICENSE, HttpPost, LicenseCache } from './license/types';
@@ -26,6 +29,7 @@ interface Settings {
 	convertPaste: boolean;
 	exportFormat: 'xlsx' | 'csv';
 	openAfter: boolean;
+	openTables: boolean;
 	license: LicenseCache;
 	/** Device code, only written on Obsidian versions without app.loadLocalStorage (before 1.8.7). */
 	deviceCode?: string;
@@ -39,6 +43,7 @@ const DEFAULTS: Settings = {
 	convertPaste: true,
 	exportFormat: 'xlsx',
 	openAfter: true,
+	openTables: true,
 	license: { ...EMPTY_LICENSE },
 };
 
@@ -51,7 +56,7 @@ const MORE_PLUGINS = [
 	{ id: 'streakwise', name: 'Streakwise', desc: 'A habit heatmap and streak tracker for your daily notes.' },
 ];
 
-export const PRO_SUMMARY = 'one note per row with typed properties and a ready-made Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, and Excel export of all tables in a note or of a whole folder of notes';
+export const PRO_SUMMARY = 'one note per row with typed properties and a ready-made Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, Excel export of all tables in a note or of a whole folder of notes, and importing every spreadsheet in a folder as Markdown tables';
 
 const httpPost: HttpPost = makePolarPost(async (req) => {
 	const res = await requestUrl(req);
@@ -205,7 +210,7 @@ class ImportModal extends Modal {
 
 export interface RowsResult { created: number; updated: number; unchanged: number; skipped: number; base: string | null; }
 
-export default class SheetwisePlugin extends Plugin {
+export default class SheetwisePlugin extends Plugin implements TableViewHost {
 	settings!: Settings;
 	license!: LicenseManager;
 	keyStore!: KeyStore;
@@ -226,6 +231,11 @@ export default class SheetwisePlugin extends Plugin {
 			await this.saveSettings();
 		}, () => performance.now(), (ms) => new Promise((r) => window.setTimeout(r, ms)));
 		this.license.setDeviceLabel(this.deviceLabel);
+
+		this.registerView(CSV_VIEW, (leaf: WorkspaceLeaf) => new CsvTableView(leaf, this));
+		this.registerView(XLSX_VIEW, (leaf: WorkspaceLeaf) => new XlsxTableView(leaf, this));
+		this.registerExtensions(['xlsx', 'xlsm'], XLSX_VIEW);
+		if (this.settings.openTables) this.registerExtensions(['csv', 'tsv'], CSV_VIEW);
 
 		this.addRibbonIcon('sheet', 'Import a spreadsheet', () => this.openPicker());
 		this.addCommand({ id: 'import-spreadsheet', name: 'Import a spreadsheet (.xlsx, .csv)', callback: () => this.openPicker() });
@@ -250,6 +260,25 @@ export default class SheetwisePlugin extends Plugin {
 				if (!checking) void this.exportFolder(f.parent);
 				return true;
 			} });
+		this.addCommand({ id: 'sort-table', name: 'Sort the table at the cursor',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => this.openSortTable(editor)) });
+		this.addCommand({ id: 'filter-table', name: 'Filter rows in the table at the cursor',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => this.openFilterTable(editor)) });
+		this.addCommand({ id: 'summarize-table', name: 'Summarize columns in the table at the cursor',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => this.openSummary(editor)) });
+		this.addCommand({ id: 'align-table', name: 'Align the table at the cursor',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => this.alignTableAtCursor(editor)) });
+		this.addCommand({ id: 'copy-table-markdown', name: 'Copy the table at the cursor as a Markdown table',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => { void this.copyTableAtCursor(editor, 'markdown'); }) });
+		this.addCommand({ id: 'copy-table-tsv', name: 'Copy the table at the cursor as spreadsheet cells',
+			editorCheckCallback: (checking, editor, view) => this.tableCommand(checking, editor, view, () => { void this.copyTableAtCursor(editor, 'tsv'); }) });
+		this.addCommand({ id: 'batch-import-folder', name: 'Import every spreadsheet in the current folder (Pro)',
+			checkCallback: (checking) => {
+				const f = this.app.workspace.getActiveFile();
+				if (!f || !f.parent) return false;
+				if (!checking) void this.openBatchImport(f.parent);
+				return true;
+			} });
 		this.addCommand({ id: 'open-pro-settings', name: 'Upgrade to Pro or enter license key', callback: () => this.openProSettings() });
 		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
 			if (file instanceof TFile && SHEET_EXT.includes(file.extension.toLowerCase())) {
@@ -257,6 +286,7 @@ export default class SheetwisePlugin extends Plugin {
 			}
 			if (file instanceof TFolder) {
 				menu.addItem((item) => item.setTitle('Export notes and properties to a spreadsheet').setIcon('sheet').onClick(() => void this.exportFolder(file)));
+				menu.addItem((item) => item.setTitle('Import spreadsheets in this folder').setIcon('sheet').onClick(() => void this.openBatchImport(file)));
 			}
 		}));
 		this.registerEvent(this.app.workspace.on('editor-paste', (evt: ClipboardEvent, editor: Editor) => this.onPaste(evt, editor)));
@@ -385,6 +415,149 @@ export default class SheetwisePlugin extends Plugin {
 		if (!this.app.vault.getAbstractFileByPath(basePath)) await this.app.vault.create(basePath, plan.base);
 		res.base = basePath;
 		return res;
+	}
+
+	/* ---------- table at the cursor ---------- */
+
+	private tableCommand(checking: boolean, editor: Editor, view: unknown, run: () => void): boolean {
+		if (!(view instanceof MarkdownView) || !view.file) return false;
+		if (!this.tableAtCursor(editor)) return false;
+		if (!checking) run();
+		return true;
+	}
+
+	tableAtCursor(editor: Editor): MdTable | null {
+		return tableAtLine(editor.getValue(), editor.getCursor().line);
+	}
+
+	private writeTable(editor: Editor, table: MdTable, rows: Cell[][], aligned = false): void {
+		const md = aligned
+			? alignMarkdownTable(toMarkdownTable(rows, { headerRow: true, alignNumbers: this.settings.alignNumbers }))
+			: toMarkdownTable(rows, { headerRow: true, alignNumbers: this.settings.alignNumbers });
+		const last = editor.getLine(table.end);
+		editor.replaceRange(md, { line: table.start, ch: 0 }, { line: table.end, ch: last.length });
+	}
+
+	openSortTable(editor: Editor): void {
+		const table = this.tableAtCursor(editor);
+		if (!table) { new Notice('Put the cursor in a Markdown table first.'); return; }
+		const columns = uniqueHeaders((table.rows[0] ?? []).map((c) => c.text));
+		new SortTableModal(this.app, columns, (col, dir) => this.applySort(editor, col, dir)).open();
+	}
+
+	applySort(editor: Editor, col: number, dir: SortDir): boolean {
+		const table = this.tableAtCursor(editor);
+		if (!table) { new Notice('Put the cursor in a Markdown table first.'); return false; }
+		this.writeTable(editor, table, sortTable(table.rows, col, dir, true));
+		return true;
+	}
+
+	openFilterTable(editor: Editor): void {
+		const table = this.tableAtCursor(editor);
+		if (!table) { new Notice('Put the cursor in a Markdown table first.'); return; }
+		const total = Math.max(0, table.rows.length - 1);
+		new FilterTableModal(this.app, total, (q) => filterTable(table.rows, q, true).matchCount, (q) => { this.applyFilter(editor, q); }).open();
+	}
+
+	applyFilter(editor: Editor, query: string): boolean {
+		const table = this.tableAtCursor(editor);
+		if (!table) { new Notice('Put the cursor in a Markdown table first.'); return false; }
+		const filtered = filterTable(table.rows, query, true);
+		if (!query.trim()) { new Notice('Type a search first.'); return false; }
+		if (!filtered.matchCount) { new Notice('No rows match that search.'); return false; }
+		this.writeTable(editor, table, (filtered.header ? [filtered.header] : []).concat(filtered.body));
+		new Notice('Kept ' + filtered.matchCount + ' of ' + filtered.total + ' rows.');
+		return true;
+	}
+
+	openSummary(editor: Editor): void {
+		const summary = this.tableSummary(editor);
+		if (!summary) { new Notice('Put the cursor in a Markdown table first.'); return; }
+		new SummaryModal(this.app, summary.stats, summary.rowCount).open();
+	}
+
+	tableSummary(editor: Editor): { stats: ColumnStat[]; rowCount: number } | null {
+		const table = this.tableAtCursor(editor);
+		if (!table) return null;
+		return { stats: columnStats(table.rows, true), rowCount: Math.max(0, table.rows.length - 1) };
+	}
+
+	alignTableAtCursor(editor: Editor): boolean {
+		const table = this.tableAtCursor(editor);
+		if (!table) { new Notice('Put the cursor in a Markdown table first.'); return false; }
+		const lines = editor.getValue().split(/\r?\n/).slice(table.start, table.end + 1).join('\n');
+		const aligned = alignMarkdownTable(lines);
+		const last = editor.getLine(table.end);
+		editor.replaceRange(aligned, { line: table.start, ch: 0 }, { line: table.end, ch: last.length });
+		return true;
+	}
+
+	tableClipboard(editor: Editor, kind: 'markdown' | 'tsv'): string | null {
+		const table = this.tableAtCursor(editor);
+		if (!table) return null;
+		return kind === 'tsv' ? tableToTsv(table.rows) : toMarkdownTable(table.rows, { headerRow: true, alignNumbers: this.settings.alignNumbers });
+	}
+
+	async copyTableAtCursor(editor: Editor, kind: 'markdown' | 'tsv'): Promise<boolean> {
+		const text = this.tableClipboard(editor, kind);
+		if (!text) { new Notice('Put the cursor in a Markdown table first.'); return false; }
+		try { await navigator.clipboard.writeText(text); }
+		catch { new Notice('Could not copy to the clipboard.'); return false; }
+		new Notice(kind === 'tsv' ? 'Copied as spreadsheet cells.' : 'Copied as a Markdown table.');
+		return true;
+	}
+
+	/* ---------- batch folder import ---------- */
+
+	spreadsheetsIn(folder: TFolder): TFile[] {
+		return folder.children.filter((f): f is TFile => f instanceof TFile && SHEET_EXT.includes(f.extension.toLowerCase()))
+			.sort((a, b) => a.path.localeCompare(b.path));
+	}
+
+	async previewBatch(folder: TFolder): Promise<BatchPreview> {
+		const files = this.spreadsheetsIn(folder);
+		const first = files[0];
+		if (!first) return { files, previewName: '', previewMarkdown: '', previewStats: '' };
+		try {
+			const wb = readWorkbook(first.name, new Uint8Array(await this.app.vault.readBinary(first)), browserXml, this.settings.fillMerged);
+			const rows = trimBlank(wb.sheets[0].rows);
+			const body = Math.max(0, rows.length - (this.settings.headerRow ? 1 : 0));
+			const cols = Math.max(0, ...rows.map((r) => r.length));
+			return {
+				files, previewName: first.name,
+				previewMarkdown: toMarkdownTable(rows.slice(0, 8), { headerRow: this.settings.headerRow, alignNumbers: this.settings.alignNumbers }) + (rows.length > 8 ? '\n…' : ''),
+				previewStats: body + ' rows × ' + cols + ' columns' + (wb.sheets.length > 1 ? ', first of ' + wb.sheets.length + ' sheets' : '') + '.',
+			};
+		} catch (e) {
+			return { files, previewName: first.name, previewMarkdown: '', previewStats: (e as Error).message || String(e) };
+		}
+	}
+
+	async openBatchImport(folder: TFolder): Promise<void> {
+		const preview = await this.previewBatch(folder);
+		new BatchImportModal(this.app, preview, this.isPro(), (file) => { void this.importVaultFile(file); }, async () => { await this.runBatchImport(folder); }, () => this.openProSettings()).open();
+	}
+
+	/** Writes one Markdown table note per spreadsheet. Refuses without Pro and never overwrites. */
+	async runBatchImport(folder: TFolder): Promise<number> {
+		if (!this.isPro()) { new Notice('Importing every spreadsheet in a folder is part of Sheetwise Pro. You can still import files one by one for free.'); this.openProSettings(); return 0; }
+		const files = this.spreadsheetsIn(folder);
+		if (!files.length) { new Notice('This folder has no spreadsheets.'); return 0; }
+		let n = 0;
+		for (const file of files) {
+			try {
+				const wb = readWorkbook(file.name, new Uint8Array(await this.app.vault.readBinary(file)), browserXml, this.settings.fillMerged);
+				const md = toMarkdownTable(wb.sheets[0].rows, { headerRow: this.settings.headerRow, alignNumbers: this.settings.alignNumbers });
+				const path = await this.freePath((this.settings.folder ? this.settings.folder + '/' : '') + safeFileName(file.basename) + '.md');
+				await this.ensureFolder(parentOf(path));
+				await this.app.vault.create(path, md + '\n');
+				n++;
+			} catch (e) {
+				new Notice('Could not import “' + file.name + '”: ' + ((e as Error).message || String(e)), 8000);
+			}
+		}
+		new Notice('Imported ' + n + (n === 1 ? ' spreadsheet' : ' spreadsheets') + ' as Markdown tables.');
+		return n;
 	}
 
 	/* ---------- paste ---------- */
@@ -532,7 +705,7 @@ class SheetwiseSettingTab extends PluginSettingTab {
 		const pro = lic.isPro();
 		const rows: Row[] = [];
 		const status = pro ? 'Pro is active. Works offline for ' + lic.graceDaysLeft() + ' more day' + (lic.graceDaysLeft() === 1 ? '' : 's') + '.'
-			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Importing a sheet as a Markdown table, converting pasted cells and exporting the table at the cursor are free.';
+			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Opening spreadsheets as tables, importing a sheet as a Markdown table, converting pasted cells, table search and summaries, and exporting the table at the cursor are free.';
 		rows.push({ name: 'Status', desc: lic.state.message ? status + ' ' + lic.state.message : status,
 			build: () => {
 				if (!CHECKOUT_READY || pro) return;
@@ -597,6 +770,8 @@ class SheetwiseSettingTab extends PluginSettingTab {
 				build: (st) => st.addDropdown((d) => d.addOption('xlsx', 'Excel workbook (.xlsx)').addOption('csv', 'CSV (.csv)').setValue(s.exportFormat).onChange(async (v) => { s.exportFormat = v as 'xlsx' | 'csv'; await save(); })) },
 			{ name: 'Open the result after import',
 				build: (st) => st.addToggle((t) => t.setValue(s.openAfter).onChange(async (v) => { s.openAfter = v; await save(); })) },
+			{ name: 'Open .csv and .tsv files as tables', desc: 'Shows a searchable table with a frozen header and column summaries. Turn off to open those files as text. Reload the plugin after changing this. Workbooks (.xlsx) always open as tables.',
+				build: (st) => st.addToggle((t) => t.setValue(s.openTables).onChange(async (v) => { s.openTables = v; await save(); })) },
 		];
 		const more: Row[] = MORE_PLUGINS.map((p) => ({
 			name: p.name, desc: p.desc,

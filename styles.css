@@ -12,6 +12,32 @@
 .sheetwise-pro-box p { margin: var(--size-4-1) 0; }
 .sheetwise-pro-box .setting-item { border-top: none; padding: var(--size-4-1) 0; }
 
+/* In-vault table view */
+.sheetwise-table-view { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: var(--size-4-2); gap: var(--size-4-2); }
+.sheetwise-table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); }
+.sheetwise-search { min-width: 12em; flex: 1 1 12em; }
+.sheetwise-match-count { color: var(--text-muted); font-size: var(--font-ui-small); white-space: nowrap; }
+.sheetwise-table-actions { display: flex; flex-wrap: wrap; gap: var(--size-4-1); }
+.sheetwise-table-actions button, .sheetwise-sheet-tab, .sheetwise-batch-list button { cursor: pointer; }
+.sheetwise-sheet-tabs { display: flex; flex-wrap: wrap; gap: var(--size-4-1); }
+.sheetwise-sheet-tab.is-active { font-weight: var(--font-semibold); border-color: var(--interactive-accent); }
+.sheetwise-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); }
+.sheetwise-table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
+.sheetwise-table th, .sheetwise-table td { border-bottom: 1px solid var(--background-modifier-border); border-right: 1px solid var(--background-modifier-border); padding: 4px 8px; text-align: left; vertical-align: top; max-width: 28em; overflow-wrap: anywhere; }
+.sheetwise-table th { position: sticky; top: 0; background: var(--background-secondary); cursor: pointer; z-index: 1; font-weight: var(--font-semibold); }
+.sheetwise-table th.is-sorted-asc::after { content: ' ↑'; }
+.sheetwise-table th.is-sorted-desc::after { content: ' ↓'; }
+.sheetwise-table td.is-number { text-align: right; font-variant-numeric: tabular-nums; }
+.sheetwise-table td.is-editable { cursor: text; }
+.sheetwise-table tr.is-duplicate td { background: color-mix(in srgb, var(--text-warning) 16%, transparent); }
+.sheetwise-table tfoot td { position: sticky; bottom: 0; background: var(--background-secondary); color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.sheetwise-cell-input { width: 100%; min-width: 6em; box-sizing: border-box; }
+.sheetwise-table-status, .sheetwise-table-empty { color: var(--text-muted); font-size: var(--font-ui-small); margin: 0; }
+.sheetwise-summary-table { width: 100%; border-collapse: collapse; }
+.sheetwise-summary-table th, .sheetwise-summary-table td { border-bottom: 1px solid var(--background-modifier-border); padding: 4px 8px; text-align: left; }
+.sheetwise-batch-list { max-height: 180px; overflow: auto; padding-left: 1.2em; }
+.sheetwise-batch-list li { display: flex; justify-content: space-between; gap: var(--size-4-2); align-items: center; margin: 0.2em 0; }
+
 /* Purchase consent block (same layout and contrast fixes as Passagewise) */
 .iw-consent-block { display: flex; flex-direction: column; align-items: flex-start; margin-top: var(--size-4-2); }
 .iw-consent { display: flex; align-items: flex-start; gap: var(--size-4-2); min-height: 44px; padding: 12px 0; box-sizing: border-box; cursor: pointer; }
