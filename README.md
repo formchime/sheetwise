@@ -2,6 +2,9 @@
 
 Open Excel and CSV files in Obsidian as real tables, import them as Markdown tables, or as one note per row with properties and a ready-made Base. Paste cells from a spreadsheet as a clean table, and export tables back to Excel. Built for desktop and mobile. Everything runs on your device: no Excel needed, no account and no upload.
 
+![Sheetwise before and after](https://formchime.com/assets/obsidian-gifs/sheetwise-before-after.gif)
+*Before → after: spreadsheet rows locked inside .xlsx become a clean Markdown table in Obsidian with dates, percentages, TRUE/FALSE, and links kept.*
+
 ![Import dialog for Reading list.xlsx, with a sheet picker, import mode, and a Markdown preview before anything is written](docs/import-dialog.png)
 
 ![The Books sheet imported as a Markdown table in an Obsidian note, with dates, percentages, TRUE/FALSE and a link](docs/imported-table.png)
