@@ -13,6 +13,7 @@ import { checkRegion, CHECKOUT_READY, CHECKOUT_URL } from '../src/license/checko
 import { PRICE_LABEL, TERMS_URL } from '../src/license/consent';
 import { makePolarPost, POLAR_VERSION } from '../src/license/polarHttp';
 import { appLocalStore, dataJsonDeviceStore, getDeviceCode, DEVICE_CODE_KEY } from '../src/license/deviceLabel';
+import { CROSS_PLUGIN_LINE, multiSheetOfferText, shouldShowProPrompt } from '../src/proNotice';
 
 let passed = 0;
 const failures: string[] = [];
@@ -269,6 +270,17 @@ test('align Markdown table pads columns and keeps numeric delimiter', () => {
 	has(aligned, '| long |    1 |');
 	has(aligned, '| a    |    b |');
 	has(aligned, '---:');
+});
+
+test('Pro notice gate: free, once per session, dismissed, never for Pro', () => {
+	eq(shouldShowProPrompt({ isPro: false, dismissed: false, shownThisSession: false }), true);
+	eq(shouldShowProPrompt({ isPro: true, dismissed: false, shownThisSession: false }), false);
+	eq(shouldShowProPrompt({ isPro: false, dismissed: true, shownThisSession: false }), false);
+	eq(shouldShowProPrompt({ isPro: false, dismissed: false, shownThisSession: true }), false);
+	eq(multiSheetOfferText(1), null);
+	eq(multiSheetOfferText(2), 'This workbook has 2 sheets; Sheetwise Pro imports all of them at once.');
+	has(CROSS_PLUGIN_LINE, 'Importwise');
+	has(CROSS_PLUGIN_LINE, 'Binderwise');
 });
 
 void Promise.all(jobs).then(() => {

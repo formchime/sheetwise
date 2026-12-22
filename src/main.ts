@@ -20,6 +20,7 @@ import { ConsentState, openCheckoutIfConsented, PRICE_LABEL } from './license/co
 import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, dataJsonDeviceStore, getDeviceCode } from './license/deviceLabel';
+import { multiSheetOfferText, renderProPrompt, shouldShowProPrompt } from './proNotice';
 
 interface Settings {
 	folder: string;
@@ -33,6 +34,8 @@ interface Settings {
 	license: LicenseCache;
 	/** Device code, only written on Obsidian versions without app.loadLocalStorage (before 1.8.7). */
 	deviceCode?: string;
+	/** The Pro notice was turned off with "Don't show again". */
+	proPromptDismissed: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -45,9 +48,10 @@ const DEFAULTS: Settings = {
 	openAfter: true,
 	openTables: true,
 	license: { ...EMPTY_LICENSE },
+	proPromptDismissed: false,
 };
 
-/** Other Smallbench Labs plugins, shown as plain links in settings (static, no network). */
+/** Other FormChime plugins, shown as plain links in settings (static, no network). */
 const MORE_PLUGINS = [
 	{ id: 'importwise', name: 'Importwise', desc: 'Import Word .docx files as clean Markdown notes.' },
 	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
@@ -164,7 +168,13 @@ class ImportModal extends Modal {
 			.addButton((b: ButtonComponent) => b.setButtonText('Import').setCta().onClick(async () => {
 				if (this.working) return;
 				const needsPro = c.sheet === 'all' || c.mode === 'rows';
-				if (needsPro && !this.plugin.isPro()) { this.close(); this.plugin.openProSettings(); return; }
+				if (needsPro && !this.plugin.isPro()) {
+					this.close();
+					this.plugin.refusePro(c.mode === 'rows'
+						? 'One note per row with typed properties and a Base is part of Sheetwise Pro. A single sheet as a Markdown table is free.'
+						: 'Importing every sheet at once is part of Sheetwise Pro. A single sheet as a Markdown table is free.');
+					return;
+				}
 				this.working = true;
 				b.setDisabled(true);
 				try {
@@ -216,6 +226,8 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 	keyStore!: KeyStore;
 	deviceCode = '';
 	deviceLabel = '';
+	/** Pro notice already shown this session. Not saved. */
+	proPromptShown = false;
 
 	async onload() {
 		await this.loadSettings();
@@ -302,6 +314,50 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 		else new Notice('Open Settings → Sheetwise to get Pro or enter a license key.');
 	}
 
+	private canShowProPrompt(): boolean {
+		return shouldShowProPrompt({
+			isPro: this.isPro(),
+			dismissed: !!this.settings.proPromptDismissed,
+			shownThisSession: this.proPromptShown,
+		});
+	}
+
+	private dismissProPrompt(): void {
+		this.settings.proPromptDismissed = true;
+		void this.saveSettings();
+	}
+
+	/**
+	 * Free user hit a Pro-only command. Show a notice with See Sheetwise Pro;
+	 * do not open Settings unless they press that button.
+	 */
+	refusePro(message: string): void {
+		if (!this.canShowProPrompt()) { new Notice(message); return; }
+		this.proPromptShown = true;
+		let notice: Notice | undefined;
+		const fragment = createFragment();
+		renderProPrompt(fragment, message, {
+			open: () => { notice?.hide(); this.openProSettings(); },
+			dismiss: () => { notice?.hide(); this.dismissProPrompt(); },
+		});
+		notice = new Notice(fragment, 15000);
+	}
+
+	/** Success notice; may add the multi-sheet Pro line once per session. */
+	private finishImportNotice(message: string, sheetCount: number, singleTable: boolean): void {
+		const offer = singleTable ? multiSheetOfferText(sheetCount) : null;
+		if (!offer || !this.canShowProPrompt()) { new Notice(message); return; }
+		this.proPromptShown = true;
+		let notice: Notice | undefined;
+		const fragment = createFragment();
+		fragment.appendText(message);
+		renderProPrompt(fragment, offer, {
+			open: () => { notice?.hide(); this.openProSettings(); },
+			dismiss: () => { notice?.hide(); this.dismissProPrompt(); },
+		});
+		notice = new Notice(fragment, 15000);
+	}
+
 	private activeEditor(): Editor | null {
 		return this.app.workspace.getActiveViewOfType(MarkdownView)?.editor ?? null;
 	}
@@ -349,7 +405,7 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 	/** Performs an import. Pro modes refuse without Pro (the dialog is not the only guard). */
 	async runImport(name: string, wb: Workbook, c: ImportChoice, editor: Editor | null): Promise<TFile | RowsResult | null> {
 		const pro = this.isPro();
-		if ((c.sheet === 'all' || c.mode === 'rows') && !pro) { new Notice('This import needs Sheetwise Pro.'); return null; }
+		if ((c.sheet === 'all' || c.mode === 'rows') && !pro) { this.refusePro('This import needs Sheetwise Pro.'); return null; }
 		const sheets = c.sheet === 'all' ? wb.sheets : [wb.sheets[c.sheet]];
 		const topt = { headerRow: c.headerRow, alignNumbers: this.settings.alignNumbers };
 		if (c.mode === 'rows') {
@@ -367,7 +423,7 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 		const parts = sheets.map((sh) => ({ name: sh.name, md: toMarkdownTable(sh.rows, topt) }));
 		if (c.mode === 'cursor' && editor && sheets.length === 1) {
 			insertBlock(editor, parts[0].md);
-			new Notice('Inserted a table with ' + Math.max(0, trimBlank(sheets[0].rows).length - (c.headerRow ? 1 : 0)) + ' rows.');
+			this.finishImportNotice('Inserted a table with ' + Math.max(0, trimBlank(sheets[0].rows).length - (c.headerRow ? 1 : 0)) + ' rows.', wb.sheets.length, true);
 			return null;
 		}
 		let first: TFile | null = null;
@@ -378,7 +434,7 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 			const f = await this.app.vault.create(path, p.md + '\n');
 			first = first ?? f;
 		}
-		new Notice('Imported “' + name + '” as ' + parts.length + (parts.length === 1 ? ' note.' : ' notes.'));
+		this.finishImportNotice('Imported “' + name + '” as ' + parts.length + (parts.length === 1 ? ' note.' : ' notes.'), wb.sheets.length, parts.length === 1);
 		if (first && this.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(first);
 		return first;
 	}
@@ -535,12 +591,12 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 
 	async openBatchImport(folder: TFolder): Promise<void> {
 		const preview = await this.previewBatch(folder);
-		new BatchImportModal(this.app, preview, this.isPro(), (file) => { void this.importVaultFile(file); }, async () => { await this.runBatchImport(folder); }, () => this.openProSettings()).open();
+		new BatchImportModal(this.app, preview, this.isPro(), (file) => { void this.importVaultFile(file); }, async () => { await this.runBatchImport(folder); }, () => this.openProSettings(), () => this.refusePro('Importing every spreadsheet in a folder is part of Sheetwise Pro. You can still import files one by one for free.')).open();
 	}
 
 	/** Writes one Markdown table note per spreadsheet. Refuses without Pro and never overwrites. */
 	async runBatchImport(folder: TFolder): Promise<number> {
-		if (!this.isPro()) { new Notice('Importing every spreadsheet in a folder is part of Sheetwise Pro. You can still import files one by one for free.'); this.openProSettings(); return 0; }
+		if (!this.isPro()) { this.refusePro('Importing every spreadsheet in a folder is part of Sheetwise Pro. You can still import files one by one for free.'); return 0; }
 		const files = this.spreadsheetsIn(folder);
 		if (!files.length) { new Notice('This folder has no spreadsheets.'); return 0; }
 		let n = 0;
@@ -596,14 +652,14 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 	}
 
 	async exportAllTables(file: TFile): Promise<TFile | null> {
-		if (!this.isPro()) { new Notice('Exporting all tables at once is part of Sheetwise Pro. The table at the cursor exports for free.'); this.openProSettings(); return null; }
+		if (!this.isPro()) { this.refusePro('Exporting all tables at once is part of Sheetwise Pro. The table at the cursor exports for free.'); return null; }
 		const tables = findTables(await this.app.vault.cachedRead(file));
 		if (!tables.length) { new Notice('This note has no Markdown table.'); return null; }
 		return this.saveExport(file, tables.map((t, i) => ({ name: 'Table ' + (i + 1), rows: t.rows, header: true })), file.basename + ' tables', true);
 	}
 
 	async exportFolder(folder: TFolder): Promise<TFile | null> {
-		if (!this.isPro()) { new Notice('Exporting a folder of notes is part of Sheetwise Pro.'); this.openProSettings(); return null; }
+		if (!this.isPro()) { this.refusePro('Exporting a folder of notes is part of Sheetwise Pro.'); return null; }
 		const notes = folder.children.filter((f): f is TFile => f instanceof TFile && f.extension === 'md')
 			.sort((a, b) => a.basename.localeCompare(b.basename))
 			.map((f) => ({ name: f.basename, props: (this.app.metadataCache.getFileCache(f)?.frontmatter ?? {}) }));
@@ -777,7 +833,7 @@ class SheetwiseSettingTab extends PluginSettingTab {
 			name: p.name, desc: p.desc,
 			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open('obsidian://show-plugin?id=' + p.id); })),
 		}));
-		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from Smallbench Labs', rows: more }];
+		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from FormChime', rows: more }];
 	}
 
 	private static fill(st: Setting, r: Row): void | (() => void) {

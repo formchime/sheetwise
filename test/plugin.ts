@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DOMParser as XDOMParser } from '@xmldom/xmldom';
-import { App, MarkdownView, TFile, TFolder, notices, parseFm } from './obsidian-mock';
+import { App, MarkdownView, TFile, TFolder, createFragment, notices, parseFm } from './obsidian-mock';
 import SheetwisePlugin, { clipboardRows, readWorkbook } from '../src/main';
 import { readXlsx } from '../src/sheet';
 
@@ -12,6 +12,7 @@ function assert(c: unknown, m: string): asserts c { if (!c) fail(m); }
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = class { parseFromString(s: string, t: string) { return new XDOMParser().parseFromString(s, t as 'text/html'); } };
 (globalThis as unknown as { window: unknown }).window = { setTimeout, open: () => {} };
 (globalThis as unknown as { activeDocument: unknown }).activeDocument = {};
+(globalThis as unknown as { createFragment: unknown }).createFragment = createFragment;
 const xml = { parse: (s: string) => new XDOMParser().parseFromString(s, 'application/xml') as unknown as Document };
 
 class FakeEditor {
@@ -43,14 +44,24 @@ void (async () => {
 	const bytes = new Uint8Array(readFileSync(join(__dirname, '..', 'test', 'fixtures', 'lo', 'openpyxl.xlsx')));
 	const wb = readWorkbook('Reading list.xlsx', bytes, xml, true);
 
-	// Free: one sheet as a new note.
+	// Free: one sheet as a new note. Multi-sheet workbook adds the Pro line once.
+	let openedSettings = 0;
+	plugin.openProSettings = () => { openedSettings++; };
 	const f = await plugin.runImport('Reading list.xlsx', wb, { sheet: 0, mode: 'note', headerRow: true, titleColumn: 0, keyColumn: -1, folder: '' }, null);
 	assert(f instanceof TFile && f.path === 'Spreadsheets/Reading list – Books.md', 'note path ' + (f as TFile)?.path);
 	const md = f.data as string;
 	assert(md.includes('| Dune | Frank Herbert | 412 | 2024-03-05 | 90% | TRUE | [site](https://example.org/dune) |'), 'table row: ' + md);
+	const firstNotice = notices[notices.length - 1];
+	assert(firstNotice.includes('Imported “Reading list.xlsx” as 1 note.'), 'import notice ' + firstNotice);
+	assert(firstNotice.includes('This workbook has ' + wb.sheets.length + ' sheets; Sheetwise Pro imports all of them at once.'), 'multi-sheet offer ' + firstNotice);
+	assert(firstNotice.includes('See Sheetwise Pro') && firstNotice.includes("Don't show again"), 'offer buttons ' + firstNotice);
+	assert(firstNotice.includes('Importwise') && firstNotice.includes('Binderwise'), 'cross-plugin line ' + firstNotice);
+	assert(openedSettings === 0, 'import notice does not open settings');
+	assert(plugin.proPromptShown, 'offer marked shown this session');
 	// Second import never overwrites.
 	const f2 = await plugin.runImport('Reading list.xlsx', wb, { sheet: 0, mode: 'note', headerRow: true, titleColumn: 0, keyColumn: -1, folder: '' }, null);
 	assert((f2 as TFile).path === 'Spreadsheets/Reading list – Books 1.md' && (f as TFile).data === md, 'no overwrite');
+	assert(!notices[notices.length - 1].includes('Sheetwise Pro imports all of them'), 'offer once per session: ' + notices[notices.length - 1]);
 
 	// Free: at the cursor.
 	const ed = new FakeEditor('Intro text', 0, 10);
@@ -64,6 +75,9 @@ void (async () => {
 	const r1 = await plugin.runImport('Reading list.xlsx', wb, { sheet: 'all', mode: 'note', headerRow: true, titleColumn: 0, keyColumn: -1, folder: '' }, null);
 	assert(r1 === null && app.vault.files.size === before, 'all sheets refused');
 	assert(await plugin.exportAllTables(f as TFile) === null, 'export all refused');
+	assert(openedSettings === 0, 'export all does not open settings');
+	assert(await plugin.exportFolder((f as TFile).parent as TFolder) === null, 'export folder refused');
+	assert(openedSettings === 0, 'export folder does not open settings');
 
 	// Pro (stubbed): one note per row + base, then re-import updates properties only.
 	plugin.isPro = () => true;
@@ -190,6 +204,8 @@ void (async () => {
 			const preview = await plugin.previewBatch(inbox);
 			assert(preview.files.length === 2 && preview.previewMarkdown.includes('| Title | N |') && preview.previewMarkdown.includes('Alpha'), 'batch preview ' + preview.previewMarkdown);
 			assert(await plugin.runBatchImport(inbox) === 0 && app.vault.files.size === before, 'batch refused without Pro');
+			assert(openedSettings === 0, 'batch import does not open settings');
+			assert(notices[notices.length - 1].includes('Sheetwise Pro'), 'batch refusal notice');
 			plugin.isPro = () => true;
 			assert(await plugin.runBatchImport(inbox) === 2, 'batch wrote two notes');
 			const alpha = app.vault.getFiles().find((f) => f.basename === 'one' && f.extension === 'md');
@@ -197,6 +213,21 @@ void (async () => {
 			const again = await plugin.runBatchImport(inbox);
 			assert(again === 2 && app.vault.getFiles().some((f) => f.path.endsWith('one 1.md')), 'batch never overwrites');
 			plugin.isPro = () => false;
+		}
+
+		// Don't show again persists; a new session still hides the Pro notice.
+		{
+			plugin.proPromptShown = false;
+			plugin.settings.proPromptDismissed = true;
+			await plugin.saveSettings();
+			const n = notices.length;
+			assert(await plugin.exportAllTables(f as TFile) === null, 'dismissed still refuses export');
+			assert(openedSettings === 0, 'dismissed export does not open settings');
+			assert(notices.length === n + 1 && !notices[notices.length - 1].includes('See Sheetwise Pro'), 'dismissed hides buttons: ' + notices[notices.length - 1]);
+			const reloaded = new SheetwisePlugin(app as never, { id: 'sheetwise' } as never);
+			(reloaded as unknown as { data: unknown }).data = (plugin as unknown as { data: unknown }).data;
+			await reloaded.onload();
+			assert(reloaded.settings.proPromptDismissed === true, 'dismissed flag persisted');
 		}
 	}
 	console.log('plugin smoke test passed');
