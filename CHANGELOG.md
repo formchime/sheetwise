@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 – 2026-12-22
+
+- README screenshots for the import dialog, an imported table, and the Pro Base of row notes.
+- Author name is FormChime in the plugin manifest and in the settings "More from" section.
+- A Pro-only command no longer opens Settings on its own. Free users see a notice with See Sheetwise Pro and Don't show again, at most once per session. After a free import of one sheet from a workbook with more sheets, the completion notice can add one line that Pro imports every sheet at once, with the same buttons. A short line points to Importwise and Binderwise. Nothing is sent anywhere.
+
 ## 0.2.0 – 2026-12-19
 
 - Open `.csv` and `.tsv` files as editable tables, and `.xlsx` / `.xlsm` workbooks as read-only tables, with a frozen header, live search and match count, duplicate-row highlighting, and column summaries (count, unique, and sum/average/min/max for numeric columns).

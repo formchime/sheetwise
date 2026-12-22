@@ -98,7 +98,46 @@ export class Plugin {
 	async saveData(d: unknown) { this.data = d; }
 }
 export const notices: string[] = [];
-export class Notice { constructor(m: string) { notices.push(m); } setMessage(m: string) { notices.push(m); return this; } hide() {} }
+
+class FakeNode {
+	children: FakeNode[] = [];
+	text = '';
+	tag = '';
+	href = '';
+	listeners: Array<() => void> = [];
+	createDiv(o?: { cls?: string; text?: string }) { return this.createEl('div', o); }
+	createEl(tag: string, o?: { cls?: string; text?: string; href?: string; attr?: Record<string, string> }) {
+		const e = new FakeNode();
+		e.tag = tag;
+		e.text = o?.text ?? '';
+		e.href = o?.href ?? o?.attr?.href ?? '';
+		this.children.push(e);
+		return e;
+	}
+	appendText(t: string) { this.text += t; }
+	addEventListener(_type: string, l: () => void) { this.listeners.push(l); }
+	get textContent(): string {
+		return [this.text, ...this.children.map((c) => c.textContent)].filter(Boolean).join(' ');
+	}
+}
+
+function noticeMessage(m: unknown): string {
+	if (typeof m === 'string') return m;
+	if (m && typeof m === 'object' && 'textContent' in (m as FakeNode)) return (m as FakeNode).textContent;
+	return String(m);
+}
+
+export function createFragment(cb?: (el: FakeNode) => void): FakeNode {
+	const f = new FakeNode();
+	cb?.(f);
+	return f;
+}
+
+export class Notice {
+	constructor(m: string | FakeNode) { notices.push(noticeMessage(m)); }
+	setMessage(m: string | FakeNode) { notices.push(noticeMessage(m)); return this; }
+	hide() {}
+}
 export class Modal { contentEl = {}; get doc() { return {}; } constructor(public app: App) {} open() {} close() {} setTitle(_t: string) { return this; } }
 export class FuzzySuggestModal<T> extends Modal { setPlaceholder() {} setInstructions() {} renderSuggestion(_m: T, _e: unknown) {} }
 export class PluginSettingTab { containerEl = {}; constructor(public app: App, public plugin: unknown) {} update() {} }

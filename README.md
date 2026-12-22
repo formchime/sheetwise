@@ -2,6 +2,14 @@
 
 Open Excel and CSV files in Obsidian as real tables, import them as Markdown tables, or as one note per row with properties and a ready-made Base. Paste cells from a spreadsheet as a clean table, and export tables back to Excel. Built for desktop and mobile. Everything runs on your device: no Excel needed, no account and no upload.
 
+![Import dialog for Reading list.xlsx, with a sheet picker, import mode, and a Markdown preview before anything is written](docs/import-dialog.png)
+
+![The Books sheet imported as a Markdown table in an Obsidian note, with dates, percentages, TRUE/FALSE and a link](docs/imported-table.png)
+
+**Pro feature:** one note per row, shown in a Base with typed properties.
+
+![Pro feature: imported rows as notes, shown in a Base with Author, Pages, Read on, Rating, Done and Link](docs/row-notes-base.png)
+
 **Optional payments.** Opening a spreadsheet as a table, importing a sheet as a Markdown table, converting pasted spreadsheet cells, searching and summarizing tables, and exporting the table at the cursor are free, with no time limit. An optional one-time Pro upgrade adds one note per row with typed properties and a Base, re-import that updates properties without touching your writing, every sheet of a workbook at once, Excel export of all tables in a note or of a whole folder of notes, and importing every spreadsheet in a folder as Markdown tables. See [Pro](#pro) below.
 
 ## Install
@@ -65,7 +73,7 @@ Not supported: old binary .xls files and .numbers/.ods files (save them as .xlsx
 
 Sheetwise Pro is a one-time purchase of US$9 (plus tax where it applies), with no subscription. Details and the buy button are on the [Sheetwise page](https://formchime.com/sheetwise/#pro). It adds the Pro rows in the table above. The free features will stay free.
 
-When you choose one note per row or all sheets in the import dialog, or you ask to import every spreadsheet in a folder, Sheetwise says that this is a Pro feature and offers **See Sheetwise Pro**. Folder import still shows a preview of the files and of the first table, and writes nothing until Pro is active.
+When you choose one note per row or all sheets in the import dialog, or you ask to import every spreadsheet in a folder, Sheetwise says that this is a Pro feature and offers **See Sheetwise Pro**. A Pro-only command shows a notice with **See Sheetwise Pro** and **Don't show again**; Settings open only if you press **See Sheetwise Pro**. After a free import of one sheet from a workbook that has more sheets, the completion notice can add one line that Pro imports every sheet at once. Folder import still shows a preview of the files and of the first table, and writes nothing until Pro is active.
 
 Pro will not be sold in Japan. After you buy, Polar emails you a license key; paste it into the plugin's settings and press **Activate**. One key works on up to 5 devices.
 
@@ -80,9 +88,9 @@ Pro will not be sold in Japan. After you buy, Polar emails you a license key; pa
 
 No account is needed to use the plugin. Buying Pro happens on Polar's checkout page (Polar is the merchant of record), which asks for an email address for the receipt and license key.
 
-## More from Smallbench Labs
+## More from FormChime
 
-The settings tab has a **More from Smallbench Labs** section with plain links to our other plugins (Importwise, Docxwise, Binderwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
+The settings tab has a **More from FormChime** section with plain links to our other plugins (Importwise, Docxwise, Binderwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
 
 ## Privacy
 

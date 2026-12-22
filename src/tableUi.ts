@@ -88,6 +88,7 @@ export class BatchImportModal extends Modal {
 		private importOne: (file: TFile) => void,
 		private importAll: () => Promise<void>,
 		private seePro: () => void,
+		private needPro: () => void,
 	) { super(app); }
 
 	onOpen(): void {
@@ -122,7 +123,7 @@ export class BatchImportModal extends Modal {
 			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
 			.addButton((b: ButtonComponent) => b.setButtonText(this.isPro ? 'Import all as Markdown tables' : 'Import all (Pro)').setCta().onClick(async () => {
 				if (this.working) return;
-				if (!this.isPro) { this.close(); this.seePro(); return; }
+				if (!this.isPro) { this.close(); this.needPro(); return; }
 				this.working = true;
 				b.setDisabled(true);
 				try { await this.importAll(); this.close(); }
