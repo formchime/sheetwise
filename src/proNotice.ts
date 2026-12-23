@@ -6,7 +6,8 @@
 
 export const SEE_PRO_LABEL = 'See Sheetwise Pro';
 export const DONT_SHOW_AGAIN_LABEL = "Don't show again";
-export const CROSS_PLUGIN_LINE = 'Moving other files? Importwise imports Word/Google Docs, Binderwise imports Scrivener projects.';
+export const CROSS_PLUGIN_LINE = 'Moving other files? Importwise imports Word/Google Docs, Binderwise imports Scrivener projects, Passagewise imports ebook highlights.';
+export const PASSAGEWISE_PLUGIN_URL = 'obsidian://show-plugin?id=passagewise';
 export const IMPORTWISE_PLUGIN_URL = 'obsidian://show-plugin?id=importwise';
 export const BINDERWISE_PLUGIN_URL = 'obsidian://show-plugin?id=binderwise';
 
@@ -53,6 +54,8 @@ export function renderProPrompt<T extends NoticeParent>(
 	more.createEl('a', { text: 'Importwise', href: IMPORTWISE_PLUGIN_URL });
 	more.appendText(' imports Word/Google Docs, ');
 	more.createEl('a', { text: 'Binderwise', href: BINDERWISE_PLUGIN_URL });
-	more.appendText(' imports Scrivener projects.');
+	more.appendText(' imports Scrivener projects, ');
+	more.createEl('a', { text: 'Passagewise', href: PASSAGEWISE_PLUGIN_URL });
+	more.appendText(' imports ebook highlights.');
 	return box;
 }

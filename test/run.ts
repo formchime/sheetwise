@@ -281,6 +281,7 @@ test('Pro notice gate: free, once per session, dismissed, never for Pro', () => 
 	eq(multiSheetOfferText(2), 'This workbook has 2 sheets; Sheetwise Pro imports all of them at once.');
 	has(CROSS_PLUGIN_LINE, 'Importwise');
 	has(CROSS_PLUGIN_LINE, 'Binderwise');
+	has(CROSS_PLUGIN_LINE, 'Passagewise');
 });
 
 void Promise.all(jobs).then(() => {

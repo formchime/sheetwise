@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 – 2026-12-23
+
+- Settings adds the US$39 six-plugin bundle (Sheetwise, Binderwise, Importwise, Passagewise, Streakwise and Docxwise; US$39 once instead of US$76) as a plain row in the Pro area for free users and in More from FormChime. No popup.
+- The short line under free Pro notices also mentions Passagewise (ebook highlights). Nothing is sent anywhere.
+
 ## 0.2.1 – 2026-12-22
 
 - README screenshots for the import dialog, an imported table, and the Pro Base of row notes.

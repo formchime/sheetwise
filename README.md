@@ -93,7 +93,7 @@ No account is needed to use the plugin. Buying Pro happens on Polar's checkout p
 
 ## More from FormChime
 
-The settings tab has a **More from FormChime** section with plain links to our other plugins (Importwise, Docxwise, Binderwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
+The settings tab has a **More from FormChime** section with plain links to our other plugins (Importwise, Docxwise, Binderwise, Passagewise and Streakwise) and the US$39 six-plugin bundle. It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
 
 ## Privacy
 
@@ -138,6 +138,6 @@ Other plugins from FormChime, each with a free version:
 - [Binderwise](https://formchime.com/binderwise/): imports a Scrivener 3 or 2 zip backup as folders and notes in binder order. [Guide](https://formchime.com/scrivener-to-obsidian/)
 - [Mapwise](https://formchime.com/mapwise/): shows a note as a mind map built from its headings and lists. [Guide](https://formchime.com/obsidian-mind-map/)
 
-Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks Streakwise, Docxwise, Passagewise and Importwise Pro for US$39 once instead of US$55.
+Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks all six Pro licenses (Sheetwise, Binderwise, Importwise, Passagewise, Streakwise and Docxwise) for US$39 once instead of US$76.
 
 See how all seven plugins fit together in order (01–07): [FormChime Obsidian Workflow](https://formchime.com/obsidian-workflow/).
