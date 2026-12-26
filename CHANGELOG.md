@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 – 2026-12-26
+
+- The bundle row in the Pro area and in More from FormChime now offers the Obsidian Pro Bundle as a clear alternative: six Pro licenses, including Sheetwise Pro, US$39 once. Buying Sheetwise Pro on its own stays US$9. The README Pro section says the same.
+
 ## 0.2.2 – 2026-12-23
 
 - Settings adds the US$39 six-plugin bundle (Sheetwise, Binderwise, Importwise, Passagewise, Streakwise and Docxwise; US$39 once instead of US$76) as a plain row in the Pro area for free users and in More from FormChime. No popup.

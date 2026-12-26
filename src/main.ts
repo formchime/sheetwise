@@ -63,7 +63,7 @@ const MORE_PLUGINS = [
 /** US$39 six-plugin bundle page. Static link to formchime.com, opened in a new window like the Terms link; nothing is fetched. */
 export const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 export const BUNDLE_ROW_NAME = 'Obsidian Pro Bundle: 6 plugins, US$39';
-export const BUNDLE_ROW_DESC = 'One purchase unlocks Pro in all six FormChime plugins: Sheetwise, Binderwise, Importwise, Passagewise, Streakwise and Docxwise. US$39 once instead of US$76 bought separately. Polar sends one license key per plugin.';
+export const BUNDLE_ROW_DESC = 'Or choose the Obsidian Pro Bundle (6 plugins, US$39 once), which includes Sheetwise Pro. One purchase unlocks Pro in all six FormChime plugins: Sheetwise, Binderwise, Importwise, Passagewise, Streakwise and Docxwise. US$39 once instead of US$76 bought separately. Polar sends one license key per plugin.';
 function bundleRow(visible?: () => boolean): Row {
 	return { name: BUNDLE_ROW_NAME, desc: BUNDLE_ROW_DESC, visible,
 		build: (st: Setting) => st.addButton((b) => b.setButtonText('See the bundle').onClick(() => { window.open(BUNDLE_URL); })) };
