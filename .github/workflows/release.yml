@@ -13,6 +13,10 @@ on:
     tags:
       - "*"
 
+concurrency:
+  group: release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -59,8 +63,9 @@ jobs:
 
       - name: Create release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
           {
             echo "Sheetwise $tag. Install from Obsidian's Community plugins, or copy these three files into .obsidian/plugins/sheetwise/."
@@ -71,9 +76,7 @@ jobs:
             echo '```'
             echo
             echo "Build provenance: https://github.com/${GITHUB_REPOSITORY}/attestations"
-          } > release-notes.md
+          } > "$RUNNER_TEMP/release-notes.md"
 
-          gh release create "$tag" \
-            --title="$tag" \
-            --notes-file release-notes.md \
-            main.js manifest.json styles.css
+          export RELEASE_NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          node .github/scripts/publish-release.cjs
