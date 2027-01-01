@@ -59,3 +59,98 @@
 .iw-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .iw-consent input[type="checkbox"]:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 
+/* FormChime Free vs Pro comparison, bundle CTA, license feedback & milestone notice */
+.fc-compare-wrap {
+	margin-top: 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	overflow: hidden;
+}
+.fc-compare-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+}
+.fc-compare-table th,
+.fc-compare-table td {
+	text-align: left;
+	vertical-align: top;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	width: 50%;
+}
+.fc-compare-table th {
+	font-weight: 600;
+	color: var(--text-normal);
+	background: var(--background-secondary-alt);
+}
+.fc-compare-table th.fc-compare-pro-col {
+	color: var(--text-accent);
+}
+.fc-compare-table td {
+	color: var(--text-muted);
+}
+.fc-compare-table td.fc-compare-pro-col {
+	color: var(--text-normal);
+}
+.fc-check-free {
+	color: var(--text-muted);
+	font-weight: 600;
+}
+.fc-check-pro {
+	color: var(--text-accent);
+	font-weight: 600;
+}
+.fc-compare-foot {
+	padding: 6px 10px;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+.fc-bundle-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+}
+.fc-bundle-btn {
+	font-size: var(--font-ui-small);
+}
+.fc-bundle-note {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+.fc-license-feedback {
+	margin-top: 8px;
+	padding: 6px 10px;
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-small);
+	line-height: 1.4;
+}
+.fc-license-ok {
+	background: rgba(var(--color-green-rgb), 0.12);
+	color: var(--text-success);
+}
+.fc-license-err {
+	background: rgba(var(--color-red-rgb), 0.12);
+	color: var(--text-error);
+}
+.fc-license-warn {
+	background: var(--background-secondary);
+	color: var(--text-muted);
+}
+.fc-milestone-notice {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.fc-milestone-text {
+	line-height: 1.45;
+}
+.fc-milestone-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}

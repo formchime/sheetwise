@@ -21,6 +21,10 @@ import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, dataJsonDeviceStore, getDeviceCode } from './license/deviceLabel';
 import { multiSheetOfferText, renderProPrompt, shouldShowProPrompt } from './proNotice';
+import {
+	OBSIDIAN_BUNDLE_URL, appendBundleButton, renderComparisonTable, renderLicenseFeedback,
+	renderMilestoneNotice, shouldShowMilestoneOffer,
+} from './upgradeUi';
 
 interface Settings {
 	folder: string;
@@ -36,6 +40,8 @@ interface Settings {
 	deviceCode?: string;
 	/** The Pro notice was turned off with "Don't show again". */
 	proPromptDismissed: boolean;
+	freeUseCount: number;
+	milestoneOfferDismissed: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -49,6 +55,8 @@ const DEFAULTS: Settings = {
 	openTables: true,
 	license: { ...EMPTY_LICENSE },
 	proPromptDismissed: false,
+	freeUseCount: 0,
+	milestoneOfferDismissed: false,
 };
 
 /** Other FormChime plugins, shown as plain links in settings (static, no network). */
@@ -355,7 +363,33 @@ export default class SheetwisePlugin extends Plugin implements TableViewHost {
 	/** Success notice; may add the multi-sheet Pro line once per session. */
 	private finishImportNotice(message: string, sheetCount: number, singleTable: boolean): void {
 		const offer = singleTable ? multiSheetOfferText(sheetCount) : null;
-		if (!offer || !this.canShowProPrompt()) { new Notice(message); return; }
+		if (!offer || !this.canShowProPrompt()) {
+			new Notice(message);
+			if (!this.isPro()) {
+				this.settings.freeUseCount = (this.settings.freeUseCount ?? 0) + 1;
+				if (shouldShowMilestoneOffer({
+					isPro: false,
+					dismissed: this.settings.milestoneOfferDismissed,
+					freeUseCount: this.settings.freeUseCount,
+					threshold: 3,
+				})) {
+					this.settings.milestoneOfferDismissed = true;
+					const mFrag = createFragment();
+					let mNotice: Notice | undefined;
+					renderMilestoneNotice(mFrag, {
+						text: "You've imported 3 spreadsheets with Sheetwise. Pro adds multi-sheet imports, one note per row + Base, batch folder imports & full-folder Excel export — US$9 once, or all 6 FormChime plugins for US$39.",
+						proLabel: 'Get Sheetwise Pro',
+					}, {
+						openPro: () => { mNotice?.hide(); this.openProSettings(); },
+						openBundle: () => { mNotice?.hide(); window.open(OBSIDIAN_BUNDLE_URL); },
+						dismiss: () => { mNotice?.hide(); },
+					});
+					mNotice = new Notice(mFrag, 14000);
+				}
+				void this.saveSettings();
+			}
+			return;
+		}
 		this.proPromptShown = true;
 		let notice: Notice | undefined;
 		const fragment = createFragment();
@@ -778,6 +812,28 @@ class SheetwiseSettingTab extends PluginSettingTab {
 				void gate.ensure(() => this.refresh());
 			} });
 		const gateState = () => this.buyGate?.current ?? 'unknown';
+		if (!pro) {
+			rows.push({
+				name: 'Free vs Pro',
+				build: (st) => {
+					renderComparisonTable(st.infoEl, {
+						proTitle: 'Sheetwise Pro (US$9 once)',
+						freeItems: [
+							'Open Excel & CSV files as interactive tables',
+							'Import a single sheet as a Markdown table',
+							'Paste cells as Markdown tables & search/summarize',
+							'Export the table at cursor to .xlsx or CSV',
+						],
+						proItems: [
+							'Import all sheets of a workbook at once',
+							'Import rows as one note per row + Obsidian Base',
+							'Batch import a whole folder of spreadsheets',
+							'Export all tables in a note or folder to .xlsx',
+						],
+					});
+				},
+			});
+		}
 		const buyRows: Row[] = [
 			{ name: 'Sheetwise Pro', desc: 'Adds ' + PRO_SUMMARY + '. ' + PRICE_LABEL + ' once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
 			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
@@ -787,11 +843,13 @@ class SheetwiseSettingTab extends PluginSettingTab {
 				build: (st) => {
 					st.infoEl.querySelectorAll('.iw-consent-block').forEach((e) => e.remove());
 					const consent = this.consent = new ConsentState();
+					const openUrl = (u: string) => { window.open(u); };
 					const { block } = buildConsentBlock(st.infoEl, consent, () => openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
 						if (!CHECKOUT_READY) { new Notice('Sheetwise Pro is not on sale yet.'); return; }
-						window.open(u);
-					}), (u) => { window.open(u); });
-					return () => block.remove();
+						openUrl(u);
+					}), openUrl);
+					const bundleRow = appendBundleButton(st.infoEl, openUrl);
+					return () => { block.remove(); bundleRow.remove(); };
 				} },
 		];
 		const keyFirst = !!lic.state.key;
@@ -809,10 +867,30 @@ class SheetwiseSettingTab extends PluginSettingTab {
 				.addButton((b) => b.setButtonText('Activate').setCta().onClick(async () => {
 					if (!this.keyDraft) { new Notice('Paste your license key first.'); return; }
 					b.setDisabled(true);
-					await lic.activate(this.keyDraft, this.plugin.deviceLabel);
-					this.refresh();
+					try {
+						await lic.activate(this.keyDraft, this.plugin.deviceLabel);
+						if (lic.isPro()) new Notice('Sheetwise Pro activated! All Pro features are now unlocked.');
+						else new Notice(`Couldn't activate license key: ${lic.state.message || 'Please check the key and try again.'}`, 8000);
+					} finally {
+						b.setDisabled(false);
+						this.refresh();
+					}
 				}))
-				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); this.refresh(); })) });
+				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); new Notice('License key removed.'); this.refresh(); })) });
+		if (pro || lic.state.status === 'invalid' || (lic.state.key && lic.state.message)) {
+			rows.push({
+				name: 'License status',
+				build: (st) => {
+					renderLicenseFeedback(st.infoEl, {
+						isPro: pro,
+						status: lic.state.status,
+						message: lic.state.message ?? '',
+						graceDaysLeft: lic.graceDaysLeft(),
+						hasKey: !!lic.state.key,
+					});
+				},
+			});
+		}
 		if (keyFirst) rows.push(...buyRows);
 		return rows;
 	}
